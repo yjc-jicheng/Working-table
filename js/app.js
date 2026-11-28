@@ -69,7 +69,9 @@
     alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17v.5"/>',
     ok: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
     inbox: '<path d="M3 13l3-8h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
-    file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>'
+    file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>',
+    timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.6 2.2M9.5 2.5h5M19 6l1.5-1.5"/>',
+    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/>'
   };
   function icon(n, size) {
     return '<svg class="ni-icon" width="' + (size || 17) + '" height="' + (size || 17) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.home) + '</svg>';
@@ -330,14 +332,19 @@
     document.getElementById('crumb').textContent = t[0] + ' / ' + t[1];
     document.getElementById('page-title').textContent = t[1];
     document.title = t[1] + ' · 课题组工作台';
+  }
+  function mountToday() {
     const wd = ['日', '一', '二', '三', '四', '五', '六'][new Date().getDay()];
-    document.getElementById('today').textContent = fmt(today()) + ' 星期' + wd;
+    const text = fmt(today()) + ' 周' + wd, el = document.getElementById('today');
+    if (window.LabFX) window.LabFX.mountClock(el, text); else el.textContent = text;
   }
   function renderChrome() {
     document.getElementById('menu-btn').innerHTML = icon('menu', 19);
     document.getElementById('search-btn').innerHTML = icon('search', 18);
     document.getElementById('search-trigger-icon').innerHTML = icon('search', 15);
     document.getElementById('theme-toggle').innerHTML = icon(Theme.isDark() ? 'sun' : 'moon', 18);
+    const timerIcon = document.querySelector('#timer-btn .tm-icon');
+    if (timerIcon) timerIcon.innerHTML = icon('timer', 18);
     if (/Mac|iPhone|iPad/.test(navigator.platform || '')) document.getElementById('search-kbd').textContent = '⌘ K';
   }
   function sectionHead(title, note, actionHtml) {
@@ -397,7 +404,13 @@
     const hour = new Date().getHours();
     const hello = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
 
-    let html = '<div class="hero block"><div><div class="hero-title">' + hello + '，' + esc(me.name || '同学') + '</div>' +
+    const weekDone = tasks.filter(function (t) { return t.completed_at && diffDays(t.completed_at) > -7; }).length;
+    const reporters = S.list('members').filter(function (m) { return m.status !== 'disabled'; });
+    const reportedToday = reporters.filter(function (m) { return logs.some(function (l) { return l.author_id === m.id && l.date === today(); }); }).length;
+    let html = '<div class="hero block"><div><div class="hero-kicker hud"><span>WK <b>' + String(isoWeek(new Date())).padStart(2, '0') + '</b></span>' +
+      '<span>今日上报 <b>' + reportedToday + '/' + reporters.length + '</b></span><span>本周完成 <b>' + weekDone + '</b></span>' +
+      (delayed ? '<span>延期 <b class="text-red">' + delayed + '</b></span>' : '') + '</div>' +
+      '<div class="hero-title">' + hello + '，<span class="accent-text">' + esc(me.name || '同学') + '</span></div>' +
       '<div class="hero-sub">' + (mine.length ? '你有 <b>' + mine.length + '</b> 项未完成任务' + (mineOverdue ? '，其中 <b class="text-red">' + mineOverdue + '</b> 项已逾期' : '') + (mineSoon ? '，<b>' + mineSoon + '</b> 项在一周内到期' : '') + '。' : '目前没有分配给你的未完成任务。') + '</div></div>' +
       '<div class="hero-side">' + (reported ? '<span class="report-state done">' + icon('ok', 16) + '今日已上报</span>' :
         '<span class="report-state">' + icon('edit', 15) + '今日尚未上报</span><button type="button" class="btn btn-primary" data-action="go-report">去上报' + icon('arrow', 15) + '</button>') + '</div></div>';
@@ -985,8 +998,8 @@
       '<li><strong>复盘统计</strong><span>上报记录、标签与任务完成情况会进入「可视化复盘」。</span></li></ol></div>' +
       '</div>' +
       '<div class="stack">' +
-      '<div class="card">' + sectionHead('外观', '深色模式适合夜间或暗光环境') +
-      chips('set-theme', [{ label: '跟随系统', value: 'auto' }, { label: '浅色', value: 'light' }, { label: '深色', value: 'dark' }], Theme.mode()) + '</div>' +
+      '<div class="card">' + sectionHead('外观', '默认「暗场」显微视觉；明场适合白天强光环境') +
+      chips('set-theme', [{ label: '暗场 · 深色', value: 'dark' }, { label: '明场 · 浅色', value: 'light' }, { label: '跟随系统', value: 'auto' }], Theme.mode()) + '</div>' +
       '<div class="card">' + sectionHead('电脑通知', '工作台页面打开时，由浏览器发出提醒',
         nStatus === 'enabled' ? '<button type="button" class="btn btn-sm" data-action="disable-notifications">关闭通知</button>' :
         '<button type="button" class="btn btn-sm btn-primary" data-action="enable-notifications" ' + (nStatus === 'unsupported' ? 'disabled' : '') + '>' + icon('bell', 14) + '开启通知</button>') +
@@ -1118,7 +1131,8 @@
         control = '<textarea id="fld-' + f.k + '" rows="3">' + esc(v) + '</textarea>';
       } else {
         control = '<input type="' + f.t + '" id="fld-' + f.k + '" value="' + esc(v) + '"' + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') +
-          (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + (f.req ? ' required' : '') + '>';
+          (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + (f.req ? ' required' : '') + (f.options ? ' list="dl-' + f.k + '" autocomplete="off"' : '') + '>' +
+          (f.options ? '<datalist id="dl-' + f.k + '">' + f.options().map(function (o) { return '<option value="' + esc(o) + '"></option>'; }).join('') + '</datalist>' : '');
       }
       return '<label class="field ' + (f.w === 'half' ? '' : 'full') + '"><span>' + esc(f.l) + (f.req ? '<i class="req">*</i>' : '') + '</span>' + control + '</label>';
     }).join('');
@@ -1149,11 +1163,6 @@
     if (collection === 'reviews' && !id) obj.created_at = new Date().toISOString();
     if (collection === 'protocols' && !id) { obj.status = obj.status || 'active'; obj.version = Number(obj.version) || 1; }
     if (collection === 'members' && !id) { obj.color = paletteColor(); }
-    if (collection === 'tasks' && id) {
-      const prev = S.find('tasks', id);
-      if (obj.status === 'done' && prev.status !== 'done') obj.completed_at = new Date().toISOString();
-      if (obj.status !== 'done') obj.completed_at = null;
-    }
     const button = form.querySelector('[type="submit"]');
     if (button) { button.disabled = true; button.textContent = '保存中…'; }
     let saved;
@@ -1239,6 +1248,8 @@
       { label: '添加文献', icon: 'plus', run: function () { setView('papers'); openForm('papers'); } },
       { label: '新建日程', icon: 'plus', run: function () { setView('calendar'); openForm('events'); } },
       { label: '新建实验记录', icon: 'plus', run: function () { setView('experiments'); openForm('experiments'); } },
+      { label: '打开实验计时器', icon: 'timer', run: function () { if (window.LabTimers) window.LabTimers.toggle(true); } },
+      { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } },
       { label: Theme.isDark() ? '切换到浅色模式' : '切换到深色模式', icon: Theme.isDark() ? 'sun' : 'moon', run: function () { Theme.toggle(); } }
     ].forEach(function (a) { if (!q || hit(a.label)) push({ icon: a.icon, label: a.label, hint: '操作', run: a.run }); });
     if (!q) return out;
@@ -1420,6 +1431,7 @@
     if (state.renderedView !== state.view) {
       root.classList.remove('view-enter'); void root.offsetWidth; root.classList.add('view-enter');
       state.renderedView = state.view;
+      if (window.LabFX) window.LabFX.countUp(root);
     }
     Charts.mount(root);
     if (keep) {
@@ -1739,8 +1751,31 @@
     }
     if (e.key === 'Escape') { if (modalOpen()) closeModal(); else closeSidebar(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
-    if (e.key === '/' && !typing && !modalOpen() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); }
+    if (e.key === '/' && !typing && !modalOpen() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); return; }
+    if (typing || modalOpen() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (e.key === '?') { e.preventDefault(); openShortcuts(); return; }
+    const k = String(e.key || '').toLowerCase();
+    if (gPending && Date.now() - gPending < 1200) { gPending = 0; if (GOTO[k]) { e.preventDefault(); setView(GOTO[k]); } return; }
+    gPending = 0;
+    if (k === 'g') { gPending = Date.now(); return; }
+    if (k === 't' && window.LabTimers) { e.preventDefault(); window.LabTimers.toggle(); return; }
+    if (k === 'l') { e.preventDefault(); Theme.toggle(); render(); return; }
+    if (k === 'n' && NEW_FOR[state.view]) { e.preventDefault(); openForm(NEW_FOR[state.view], null, state.view === 'tasks' && state.taskProject ? { project_id: state.taskProject } : {}); }
   });
+
+  /* 键盘快捷键：g + 字母跳转，n 新建，t 计时器，? 帮助 */
+  let gPending = 0;
+  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', k: 'protocols', m: 'members', s: 'settings' };
+  const NEW_FOR = { projects: 'projects', tasks: 'tasks', experiments: 'experiments', papers: 'papers', calendar: 'events', analyses: 'analyses', reviews: 'reviews', nudges: 'nudges' };
+  function openShortcuts() {
+    const mod = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
+    const row = function (keys, text) { return '<div class="kb-row"><span class="kb-keys">' + keys.map(function (x) { return '<kbd>' + x + '</kbd>'; }).join('<i>then</i>') + '</span><span>' + text + '</span></div>'; };
+    const go = Object.keys(GOTO).map(function (key) { return row(['G', key.toUpperCase()], TITLES[GOTO[key]][1]); }).join('');
+    showModal('<div class="modal-head"><h3>' + icon('keyboard', 18) + ' 键盘快捷键</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+      '<div class="modal-body"><div class="kb-section hud">General</div>' +
+      row([mod + ' K'], '搜索与跳转') + row(['/'], '搜索与跳转') + row(['N'], '在当前页面新建') + row(['T'], '实验计时器') + row(['L'], '明场 / 暗场切换') + row(['?'], '显示本面板') + row(['Esc'], '关闭弹窗 / 面板') +
+      '<div class="kb-section hud">Go to</div><div class="kb-grid">' + go + '</div></div>');
+  }
 
   /* 看板拖拽 */
   let dragId = null;
@@ -1788,6 +1823,7 @@
   });
 
   renderChrome();
+  mountToday();
   render();
   if (window.LabNotifications) window.LabNotifications.check();
   }

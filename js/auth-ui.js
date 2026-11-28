@@ -15,22 +15,32 @@
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function v(name) { return esc(values[name] || ''); }
   function option(name, value, label) { return '<option value="' + esc(value) + '" ' + (values[name] === value ? 'selected' : '') + '>' + esc(label || value) + '</option>'; }
-  function feature(title, text) {
-    return '<li><span class="auth-check" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span><div><strong>' + title + '</strong><span>' + text + '</span></div></li>';
+  const ENTER_KEY = 'lab-workbench:auth-entered';
+  let field = null;
+  function entered() { try { return sessionStorage.getItem(ENTER_KEY) === '1'; } catch (_) { return false; } }
+  function setEntered(on) { try { if (on) sessionStorage.setItem(ENTER_KEY, '1'); else sessionStorage.removeItem(ENTER_KEY); } catch (_) {} }
+  function stageHTML() {
+    return '<div class="auth-stage" id="auth-stage">' +
+      '<canvas class="auth-field" aria-hidden="true"></canvas><div class="auth-vignette" aria-hidden="true"></div>' +
+      '<div class="hud-corner tl hud" aria-hidden="true"><div><b>LAB</b> WORKBENCH · V1.3</div><div>OBJ 40× / NA 0.95 · EXP 120 MS</div></div>' +
+      '<div class="hud-corner tr hud" aria-hidden="true"><div class="hud-dark"><div><i class="ch ch1"></i>488 FITC</div><div><i class="ch ch2"></i>405 DAPI</div><div><i class="ch ch3"></i>561 mCherry</div></div>' +
+      '<div class="hud-light"><div><i class="ch ch-he1"></i>Brightfield</div><div><i class="ch ch-he2"></i>H&amp;E Stain</div><div><i class="ch ch-he3"></i>Köhler</div></div></div>' +
+      '<button type="button" class="auth-theme" data-auth-theme aria-label="切换明场 / 暗场"><span data-mode="dark">暗场</span><span data-mode="light">明场</span></button>' +
+      '<div class="hud-corner bl hud" aria-hidden="true">X <b data-hud-x>+0000.0</b> <span class="unit">µm</span>　Y <b data-hud-y>+0000.0</b> <span class="unit">µm</span>　Z <b>12.4</b> <span class="unit">µm</span></div>' +
+      '<div class="hud-corner br hud" aria-hidden="true"><span class="scalebar"></span>25 <span class="unit">µm</span></div>' +
+      '<section class="auth-hero">' +
+      '<div class="auth-brand"><div class="auth-mark"></div><span class="hud">Research Group <b>Operating</b> System</span></div>' +
+      '<h1 class="auth-display">课题组<br>工作台</h1>' +
+      '<p class="auth-tagline">把课题组的每一天，整理成看得见的进展——<br>上报、项目、实验、文献与 AI 周报，汇聚在同一个视野里。</p>' +
+      '<div class="auth-modules hud"><span>Daily Report</span><span>Projects</span><span>Bench Notes</span><span>Timers</span><span>Literature</span><span>AI Digest</span></div>' +
+      '<button type="button" class="auth-enter" data-auth-enter><span>Enter</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>' +
+      '</section>' +
+      '<section class="auth-card" id="auth-card" aria-label="登录或注册"></section>' +
+      '</div>';
   }
-  function render(error) {
-    if (!window.LabStore || !window.LabStore.isOnline() || window.LabStore.isAuthenticated()) { root.innerHTML = ''; root.classList.remove('visible'); return; }
+  function cardHTML(error) {
     const register = mode === 'register';
-    root.classList.add('visible');
-    root.innerHTML = '<div class="auth-shell">' +
-      '<section class="auth-aside"><div class="auth-brand"><div class="auth-mark"></div><span>课题组工作台</span></div>' +
-      '<h1>把课题组的每一天，<br>整理成看得见的进展。</h1>' +
-      '<ul class="auth-features">' +
-      feature('每日上报与 AI 摘要', '成员写下当天工作，AI 整理成日报与周报，确认后才回写进度。') +
-      feature('项目、任务与实验记录', '看板、阶段任务、实验过程和附件集中归档，随时可查。') +
-      feature('按课题组隔离', '邀请码加入，数据保存在课题组自己的服务器上。') +
-      '</ul></section>' +
-      '<section class="auth-card">' +
+    return '<div class="auth-card-head"><span class="hud">' + (register ? 'NEW SESSION' : 'SIGN IN') + ' · <b>SECURE</b></span><button type="button" class="auth-back" data-auth-back aria-label="返回开屏">×</button></div>' +
       '<div class="auth-title">' + (register ? '创建账号' : '欢迎回来') + '</div>' +
       '<div class="auth-sub">' + (register ? '创建新课题组，或用邀请码加入已有课题组' : '登录后进入你的课题组工作台') + '</div>' +
       '<div class="auth-tabs" role="tablist"><button type="button" role="tab" aria-selected="' + !register + '" class="auth-tab ' + (!register ? 'active' : '') + '" data-auth-mode="login">登录</button><button type="button" role="tab" aria-selected="' + register + '" class="auth-tab ' + (register ? 'active' : '') + '" data-auth-mode="register">注册账号</button></div>' +
@@ -48,11 +58,61 @@
       '<button type="button" class="auth-eye" data-auth-eye aria-label="' + (showPassword ? '隐藏密码' : '显示密码') + '">' + (showPassword ? '隐藏' : '显示') + '</button></span></label>' +
       '<button class="btn btn-primary auth-submit" type="submit" ' + (busy ? 'disabled' : '') + '>' + (busy ? '处理中…' : (register ? '创建账号并进入' : '登录工作台')) + '</button>' +
       (register ? '<div class="auth-hint">创建新组会自动成为 PI；加入已有组后，成员只能进入对应邀请码的课题组。</div>' : '<div class="auth-hint">账号数据保存在课题组服务器，浏览器不会保存密码。</div>') +
-      '</form></section></div>';
+      '</form>';
+  }
+  function enter(focus) {
+    const stage = document.getElementById('auth-stage');
+    if (!stage) return;
+    stage.classList.add('entered'); setEntered(true);
+    if (focus) setTimeout(function () { const first = root.querySelector('#auth-form input'); if (first) first.focus({ preventScroll: true }); }, 420);
+  }
+  function leave() {
+    const stage = document.getElementById('auth-stage');
+    if (!stage) return;
+    stage.classList.remove('entered'); setEntered(false);
+    const btn = root.querySelector('[data-auth-enter]'); if (btn) btn.focus({ preventScroll: true });
+  }
+  function hudPointer(x, y) {
+    const hx = root.querySelector('[data-hud-x]'), hy = root.querySelector('[data-hud-y]');
+    const f = function (n) { const v = (n - .5) * 2400; return (v >= 0 ? '+' : '−') + String(Math.abs(v).toFixed(1)).padStart(6, '0'); };
+    if (hx) hx.textContent = f(x); if (hy) hy.textContent = f(y);
+  }
+  function render(error) {
+    if (!window.LabStore || !window.LabStore.isOnline() || window.LabStore.isAuthenticated()) {
+      if (field) { field.stop(); field = null; }
+      root.innerHTML = ''; root.classList.remove('visible'); return;
+    }
+    root.classList.add('visible');
+    // 开屏画布只创建一次；切换登录 / 注册或提示错误时只重绘右侧卡片，动画不中断。
+    if (!document.getElementById('auth-stage')) {
+      root.innerHTML = stageHTML();
+      const canvas = root.querySelector('.auth-field');
+      const dark = !window.LabTheme || window.LabTheme.isDark();
+      root.querySelector('#auth-stage').classList.toggle('light', !dark);
+      if (window.LabFX && canvas) field = window.LabFX.field(canvas, { host: root.querySelector('#auth-stage'), onPointer: hudPointer, light: !dark });
+      if (entered() || error) root.querySelector('#auth-stage').classList.add('entered');
+    }
+    if (error) enter(false);
+    root.querySelector('#auth-card').innerHTML = cardHTML(error);
+    const register = mode === 'register';
     Branding.apply(register && workspaceMode === 'create' ? values : Branding.remembered(), false);
     Branding.mount(root, values, function (school) { Object.assign(values, school); Branding.apply(school, false); }, schoolUploadState);
   }
+  root.addEventListener('keydown', function (event) {
+    const stage = document.getElementById('auth-stage');
+    if (!stage) return;
+    if (event.key === 'Escape' && stage.classList.contains('entered')) { leave(); return; }
+    if (event.key === 'Enter' && !stage.classList.contains('entered') && !(event.target && event.target.closest && event.target.closest('form'))) { event.preventDefault(); enter(true); }
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' || !root.classList.contains('visible')) return;
+    const stage = document.getElementById('auth-stage');
+    if (stage && !stage.classList.contains('entered') && (event.target === document.body || event.target === document.documentElement)) { event.preventDefault(); enter(true); }
+  });
   root.addEventListener('click', function (event) {
+    if (event.target.closest('[data-auth-theme]')) { if (window.LabTheme) window.LabTheme.toggle(); return; }
+    if (event.target.closest('[data-auth-enter]')) { enter(true); return; }
+    if (event.target.closest('[data-auth-back]')) { leave(); return; }
     if (event.target.closest('[data-auth-eye]')) {
       showPassword = !showPassword;
       const box = root.querySelector('input[name="password"]'), eye = root.querySelector('[data-auth-eye]');
@@ -92,6 +152,11 @@
       if (mode === 'login') values.password = '';
       render(err.message || '操作失败，请稍后重试');
     });
+  });
+  if (window.LabTheme) window.LabTheme.onChange(function (dark) {
+    const stage = document.getElementById('auth-stage');
+    if (stage) stage.classList.toggle('light', !dark);
+    if (field && field.setLight) field.setLight(!dark);
   });
   window.LabAuthUI = { render: render };
 })();
