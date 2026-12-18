@@ -71,7 +71,11 @@
     inbox: '<path d="M3 13l3-8h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
     file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>',
     timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.6 2.2M9.5 2.5h5M19 6l1.5-1.5"/>',
-    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/>'
+    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    unlock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.5-1.8"/>',
+    shield: '<path d="M12 3 4.5 6.2v5.4c0 4.9 3.2 8.7 7.5 10.1 4.3-1.4 7.5-5.2 7.5-10.1V6.2z"/><path d="m9 12 2 2 4-4"/>',
+    chat: '<path d="M20.5 11.8c0 4-3.8 7.2-8.5 7.2-1.4 0-2.7-.3-3.8-.8L3.5 19.5l1.3-3.5c-.9-1.2-1.3-2.6-1.3-4.2 0-4 3.8-7.2 8.5-7.2s8.5 3.2 8.5 7.2z"/><path d="M8.5 11.8h.01M12 11.8h.01M15.5 11.8h.01"/>'
   };
   function icon(n, size) {
     return '<svg class="ni-icon" width="' + (size || 17) + '" height="' + (size || 17) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.home) + '</svg>';
@@ -135,14 +139,29 @@
     if (/^10\.\d{4,9}\/\S+$/.test(s)) return 'https://doi.org/' + s;
     return '';
   }
+  function isPIUser() {
+    const me = AuthAdapter.current();
+    return Boolean(S.can('manage') || (me && me.role === 'pi'));
+  }
+  function scopePillHtml() {
+    if (!S.isOnline()) return '<span class="scope-pill scope-private">' + icon('shield', 13) + '本地演示空间</span>';
+    return isPIUser()
+      ? '<span class="scope-pill scope-pi">' + icon('shield', 13) + '课题组长视角 · 全部成员项目</span>'
+      : '<span class="scope-pill scope-private">' + icon('lock', 13) + '私密工作区 · 仅本人与 PI 可见</span>';
+  }
+  function projectBelongsTo(p, memberId) {
+    if (!memberId) return true;
+    return p.lead_id === memberId || p.owner_id === memberId || p.created_by === memberId || arr(p.member_ids).indexOf(memberId) >= 0;
+  }
   /* 与服务端 canWriteRow 保持一致，用来隐藏当前成员无权使用的操作 */
   function canEdit(collection, row) {
-    if (!S.isOnline() || S.can('manage')) return true;
+    if (!S.isOnline() || isPIUser()) return true;
     const me = S.currentUser();
     if (!me || !row) return false;
-    if (collection === 'logs') return row.author_id === me.id;
-    if (collection === 'tasks') return row.assignee_id === me.id || row.created_by === me.id;
-    if (collection === 'projects') return row.lead_id === me.id || row.created_by === me.id;
+    if (collection === 'logs') return row.author_id === me.id || row.created_by === me.id;
+    if (collection === 'tasks') return row.assignee_id === me.id || row.created_by === me.id || row.owner_id === me.id;
+    if (collection === 'projects') return projectBelongsTo(row, me.id);
+    if (collection === 'protocols') return Boolean(row.can_manage) || row.created_by === me.id || row.owner_id === me.id;
     return row.created_by === me.id;
   }
   function toast(msg, type) {
@@ -246,7 +265,8 @@
     { group: '协作', items: [
       { id: 'mailbox', label: '通知与邮箱', icon: 'inbox' },
       { id: 'nudges', label: '互相催办', icon: 'bell' },
-      { id: 'protocols', label: '课题组 Protocol', icon: 'file' }
+      { id: 'protocols', label: '课题组 Protocol', icon: 'file' },
+      { id: 'wall', label: '吐槽墙', icon: 'chat' }
     ] },
     { group: '课题组', items: [
       { id: 'members', label: '成员与权限', icon: 'users' },
@@ -259,7 +279,7 @@
     experiments: ['研究管理', '实验记录'],
     papers: ['研究管理', '文献管理'], calendar: ['研究管理', '科研日历'],
     analyses: ['数据与复盘', '数据分析'], reviews: ['数据与复盘', '可视化复盘'],
-    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '课题组 Protocol'],
+    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '课题组 Protocol'], wall: ['协作', '吐槽墙'],
     members: ['课题组', '成员与权限'], settings: ['课题组', '设置']
   };
   function viewFromHash() {
@@ -274,6 +294,7 @@
     calOffset: 0,
     calMode: 'week',
     projectFilter: '全部',
+    projectMember: '',
     taskQuery: '',
     taskProject: '',
     taskAssignee: '',
@@ -300,15 +321,23 @@
     if (id === 'daily') return S.list('logs').filter(function (l) { return l.date === today(); }).length;
     if (id === 'mailbox') return mail.unread;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').filter(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }).length; }
+    if (id === 'protocols') { const pa = pendingProtoApprovals().length; return pa || S.list('protocols').length || null; }
+    if (id === 'wall') return wall.posts.length || null;
     return null;
+  }
+  function navUrgent(id) {
+    if (id === 'mailbox') return mail.unread > 0;
+    if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').some(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }); }
+    if (id === 'protocols') return pendingProtoApprovals().length > 0;
+    return false;
   }
   function renderNav() {
     document.getElementById('nav').innerHTML = NAV.map(function (g) {
       return '<div class="nav-group"><div class="nav-group-title">' + g.group + '</div>' +
         g.items.map(function (it) {
-          const c = navCount(it.id), active = state.view === it.id;
+          const c = navCount(it.id), active = state.view === it.id, urgent = navUrgent(it.id);
           return '<button type="button" class="nav-item ' + (active ? 'active' : '') + '" ' + (active ? 'aria-current="page" ' : '') + 'data-action="nav" data-view="' + it.id + '">' + icon(it.icon) + '<span>' + it.label + '</span>' +
-            (c ? '<span class="ni-count">' + c + '</span>' : '') + '</button>';
+            (c ? '<span class="ni-count' + (urgent ? ' is-urgent' : '') + '">' + c + '</span>' : '') + '</button>';
         }).join('') + '</div>';
     }).join('');
   }
@@ -344,7 +373,6 @@
     document.getElementById('menu-btn').innerHTML = icon('menu', 19);
     document.getElementById('search-btn').innerHTML = icon('search', 18);
     document.getElementById('search-trigger-icon').innerHTML = icon('search', 15);
-    document.getElementById('theme-toggle').innerHTML = icon(Theme.isDark() ? 'sun' : 'moon', 18);
     const timerIcon = document.querySelector('#timer-btn .tm-icon');
     if (timerIcon) timerIcon.innerHTML = icon('timer', 18);
     const mb = document.querySelector('#mail-btn .mb-icon'); if (mb) mb.innerHTML = icon('bell', 18);
@@ -416,8 +444,11 @@
     const weekDone = tasks.filter(function (t) { return t.completed_at && diffDays(t.completed_at) > -7; }).length;
     const reporters = S.list('members').filter(function (m) { return m.status !== 'disabled'; });
     const reportedToday = reporters.filter(function (m) { return logs.some(function (l) { return l.author_id === m.id && l.date === today(); }); }).length;
-    let html = '<div class="hero block"><div><div class="hero-kicker hud"><span>WK <b>' + String(isoWeek(new Date())).padStart(2, '0') + '</b></span>' +
-      '<span>今日上报 <b>' + reportedToday + '/' + reporters.length + '</b></span><span>本周完成 <b>' + weekDone + '</b></span>' +
+    const piView = !S.isOnline() || isPIUser();
+    let html = '<div class="hero block"><div><div class="hero-kicker">' + scopePillHtml() +
+      '<span>第 <b>' + String(isoWeek(new Date())).padStart(2, '0') + '</b> 周</span>' +
+      (piView ? '<span>今日全组上报 <b>' + reportedToday + '/' + reporters.length + '</b></span>' : '<span>近 7 天上报 <b>' + weekLogs + '</b> 条</span>') +
+      '<span>本周完成 <b>' + weekDone + '</b></span>' +
       (delayed ? '<span>延期 <b class="text-red">' + delayed + '</b></span>' : '') + '</div>' +
       '<div class="hero-title">' + hello + '，<span class="accent-text">' + esc(me.name || '同学') + '</span></div>' +
       '<div class="hero-sub">' + (mine.length ? '你有 <b>' + mine.length + '</b> 项未完成任务' + (mineOverdue ? '，其中 <b class="text-red">' + mineOverdue + '</b> 项已逾期' : '') + (mineSoon ? '，<b>' + mineSoon + '</b> 项在一周内到期' : '') + '。' : '目前没有分配给你的未完成任务。') + '</div></div>' +
@@ -469,7 +500,7 @@
       '<div class="donut-legend">' + statusSeg.map(function (s) {
         return '<div class="legend-row"><span class="swatch" style="background:' + s.color + '"></span><span>' + s.label + '</span><span class="strong">' + s.value + '</span></div>';
       }).join('') + '</div></div></div>' +
-      '<div class="card"><div class="card-head"><h3>组内最新动态</h3><button type="button" class="link" data-action="nav" data-view="daily">全部上报' + icon('arrow', 13) + '</button></div>' +
+      '<div class="card"><div class="card-head"><h3>' + (piView ? '组内最新动态' : '我的最近上报') + '</h3><button type="button" class="link" data-action="nav" data-view="daily">全部上报' + icon('arrow', 13) + '</button></div>' +
       (recent.length ? recent.map(function (l) { return logItem(l, false); }).join('') : empty('还没有上报记录，从今天的工作开始吧', 'inbox')) + '</div>' +
       '</div></div>';
     return html;
@@ -588,13 +619,20 @@
 
   /* ---------- 视图：论文项目 ---------- */
   function viewProjects() {
-    const all = S.list('projects'), tasks = S.list('tasks');
-    const list = all.filter(function (p) { return state.projectFilter === '全部' || p.kind === state.projectFilter; });
-    let html = sectionHead('论文与课题项目', '管理研究项目、拆解阶段任务、记录关键成果与待办事项', addBtn('projects', '新建项目')) +
+    const all = S.list('projects'), tasks = S.list('tasks'), piView = !S.isOnline() || isPIUser();
+    const byMember = piView && state.projectMember ? all.filter(function (p) { return projectBelongsTo(p, state.projectMember); }) : all;
+    const list = byMember.filter(function (p) { return state.projectFilter === '全部' || p.kind === state.projectFilter; });
+    const memberFilterHtml = piView ? '<select data-state="projectMember" aria-label="按成员筛选项目"><option value="">全部成员（' + all.length + '）</option>' +
+      S.list('members').filter(function (m) { return m.status !== 'disabled'; }).map(function (m) {
+        const cnt = all.filter(function (p) { return projectBelongsTo(p, m.id); }).length;
+        return '<option value="' + esc(m.id) + '" ' + (state.projectMember === m.id ? 'selected' : '') + '>' + esc(m.name) + '（' + cnt + '）</option>';
+      }).join('') + '</select>' +
+      (state.projectMember ? '<button type="button" class="btn btn-sm btn-ghost" data-action="project-member-clear">清除成员筛选</button>' : '') : '';
+    let html = sectionHead('论文与课题项目 ' + scopePillHtml(), piView ? 'PI 全局视角：可按课题组成员筛选查看所有在研论文与课题进展' : '每个项目的阶段节点、任务与日报记录仅本人与 PI 可见', addBtn('projects', '新建项目')) +
       '<div class="toolbar">' + chips('project-filter', ['全部', '论文', '课题'].map(function (k) {
-        return { label: k, count: k === '全部' ? all.length : all.filter(function (p) { return p.kind === k; }).length };
-      }), state.projectFilter) + '</div>';
-    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有该类型的项目' : '还没有项目，创建第一个论文或课题项目', 'folder', all.length ? '' : addBtn('projects', '新建项目')) + '</div>';
+        return { label: k, count: k === '全部' ? byMember.length : byMember.filter(function (p) { return p.kind === k; }).length };
+      }), state.projectFilter) + memberFilterHtml + '<span class="small muted push">显示 ' + list.length + ' / ' + all.length + ' 项</span></div>';
+    if (!list.length) return html + '<div class="card">' + empty(all.length ? '当前筛选条件下没有匹配的项目' : '还没有项目，创建第一个论文或课题项目', 'folder', all.length ? '' : addBtn('projects', '新建项目')) + '</div>';
     html += '<div class="grid g2">' + list.map(function (p) {
       const ms = arr(p.milestones);
       const done = ms.filter(function (m) { return m.done; }).length;
@@ -1050,15 +1088,136 @@
       if (goMail) setView('mailbox'); else render();
     }).catch(function (err) { toast('保存失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
   }
+  function protoRequests() {
+    return arr(S.data().protocol_requests);
+  }
+  function findProtoReq(reqId) {
+    if (!reqId) return null;
+    return protoRequests().filter(function (r) { return r.id === reqId; })[0] || null;
+  }
+  function pendingProtoApprovals() {
+    const me = AuthAdapter.current();
+    if (!me) return [];
+    return protoRequests().filter(function (r) {
+      return r.status === 'pending' && (isPIUser() || r.owner_id === me.id);
+    });
+  }
+  function syncProtoState() {
+    if (!S.isOnline()) { render(); return Promise.resolve(); }
+    return Promise.all([
+      S.refresh().catch(function () {}),
+      S.request('/api/protocol-requests').then(function (out) {
+        if (out && Array.isArray(out.requests)) S.data().protocol_requests = out.requests;
+      }).catch(function () {}),
+      loadMail(true)
+    ]).then(function () { render(); });
+  }
+  function openProtoRequestModal(protoId) {
+    const p = S.find('protocols', protoId);
+    if (!p) return;
+    const ownerName = p.author_name || member(p.owner_id || p.created_by).name || '课题组成员';
+    showModal(
+      '<form class="modal-form" id="proto-request-form" data-id="' + esc(p.id) + '" novalidate>' +
+        '<div class="modal-head"><h3>' + icon('unlock', 18) + ' 申请查看 Protocol 权限</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          '<div class="small muted form-lead">「<strong class="strong">' + esc(p.title) + '</strong>」由 ' + esc(ownerName) + ' 维护，提交后系统将立即通过工作台与域名邮箱通知创建者及 PI 审批。</div>' +
+          '<label class="field full"><span>申请用途 / 备注（可选）</span>' +
+            '<textarea id="proto-req-reason" rows="3" maxlength="400" placeholder="例如：近期开展相关细胞/测序实验，需参考课题组标准操作步骤"></textarea>' +
+          '</label>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">提交查看申请</button></div>' +
+      '</form>',
+      { cls: 'modal-sm' }
+    );
+  }
+  function protoApprovalInlineBtns(reqId) {
+    if (!reqId) return '';
+    const me = AuthAdapter.current() || {};
+    const req = findProtoReq(reqId);
+    if (req && req.status !== 'pending') {
+      return '<span class="badge ' + (req.status === 'approved' ? 'b-green' : 'b-gray') + '">' + (req.status === 'approved' ? '✓ 已批准授权' : '已拒绝申请') + '</span>';
+    }
+    if (req && !isPIUser() && req.owner_id !== me.id) return '';
+    return '<button type="button" class="btn btn-sm btn-sage" data-action="proto-approve" data-req-id="' + esc(reqId) + '">' + icon('ok', 13) + '批准授权</button>' +
+      '<button type="button" class="btn btn-sm" data-action="proto-reject" data-req-id="' + esc(reqId) + '">拒绝</button>';
+  }
+  function protoClick(a, el) {
+    if (a === 'proto-request-open') {
+      openProtoRequestModal(el.dataset.id);
+      return true;
+    }
+    if (a === 'proto-remind') {
+      const reqId = el.dataset.reqId, protoId = el.dataset.id;
+      const path = reqId ? '/api/protocol-requests/' + encodeURIComponent(reqId) + '/remind' : '/api/protocols/' + encodeURIComponent(protoId) + '/remind';
+      el.disabled = true;
+      S.request(path, { method: 'POST', body: {} }).then(function () {
+        toast('已向创建者与 PI 发送催办审批提醒及邮件', 'success');
+        return syncProtoState();
+      }).catch(function (err) {
+        el.disabled = false;
+        toast('催办失败：' + (err && err.message ? err.message : '请稍后重试'), 'error');
+      });
+      return true;
+    }
+    if (a === 'proto-approve') {
+      const reqId = el.dataset.reqId;
+      if (!reqId) return true;
+      el.disabled = true;
+      S.request('/api/protocol-requests/' + encodeURIComponent(reqId) + '/approve', { method: 'POST', body: {} }).then(function () {
+        toast('已批准查看权限，并邮件通知申请人', 'success');
+        return syncProtoState();
+      }).catch(function (err) {
+        el.disabled = false;
+        toast('审批失败：' + (err && err.message ? err.message : '请重试'), 'error');
+      });
+      return true;
+    }
+    if (a === 'proto-reject') {
+      const reqId = el.dataset.reqId;
+      if (!reqId) return true;
+      confirmDialog({ title: '拒绝该 Protocol 查看申请？', body: '拒绝后申请人仍可补充说明重新发起申请。', okText: '确认拒绝', danger: true }).then(function (ok) {
+        if (!ok) return;
+        el.disabled = true;
+        S.request('/api/protocol-requests/' + encodeURIComponent(reqId) + '/reject', { method: 'POST', body: {} }).then(function () {
+          toast('已拒绝该查看申请', 'success');
+          return syncProtoState();
+        }).catch(function (err) {
+          el.disabled = false;
+          toast('操作失败：' + (err && err.message ? err.message : '请重试'), 'error');
+        });
+      });
+      return true;
+    }
+    if (a === 'proto-revoke') {
+      const protoId = el.dataset.id, userId = el.dataset.userId, userName = el.dataset.userName || '该成员';
+      confirmDialog({ title: '撤回「' + userName + '」的查看权限？', body: '撤回后该成员将无法继续查看此 Protocol 正文。', okText: '撤回权限', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.request('/api/protocols/' + encodeURIComponent(protoId) + '/revoke', { method: 'POST', body: { userId: userId } }).then(function () {
+          toast('已撤回 ' + userName + ' 的查看权限', 'success');
+          return syncProtoState();
+        }).catch(function (err) {
+          toast('撤回失败：' + (err && err.message ? err.message : '请重试'), 'error');
+        });
+      });
+      return true;
+    }
+    return false;
+  }
+
   function mailFiltered() {
     return mail.items.filter(function (x) {
       if (mail.filter === 'unread') return !x.read_at;
-      if (mail.filter === 'nudge') return x.type === 'nudge';
+      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request';
       if (mail.filter === 'mail') return x.type === 'inbound' || x.type === 'welcome';
       return true;
     });
   }
-  const MAIL_TYPE = { nudge: ['b-amber', '催办提醒'], welcome: ['b-blue', '系统通知'], inbound: ['b-green', '实验室邮件'] };
+  const MAIL_TYPE = {
+    nudge: ['b-amber', '催办提醒'],
+    protocol_request: ['b-pku', '权限申请'],
+    welcome: ['b-blue', '系统通知'],
+    inbound: ['b-green', '实验室邮件']
+  };
   function viewMailbox() {
     const me = AuthAdapter.current() || {};
     const em = mail.labEmail || me.lab_email || '';
@@ -1084,18 +1243,18 @@
       '<div class="mib-right">' +
         '<label for="mail-personal" class="mib-caption">同步转发至个人常用邮箱</label>' +
         '<div class="mib-fwd-box">' +
-          '<input type="email" id="mail-personal" class="mib-fwd-input" placeholder="QQ / PKU / Gmail 常用邮箱" value="' + esc(mail.personalEmail) + '">' +
+          '<input type="email" id="mail-personal" class="mib-fwd-input" placeholder="QQ / PKU / 163 / Gmail 常用邮箱" value="' + esc(mail.personalEmail) + '">' +
           '<button type="button" class="btn btn-primary mib-save-btn" data-action="mail-save">保存</button>' +
         '</div>' +
       '</div>' +
     '</div>';
 
     html += '<div class="mail-toolbar">' +
-      '<div class="chips mail-filters">' + pill('all', '全部') + pill('unread', '未读') + pill('nudge', '催办提醒') + pill('mail', '实验室邮件') + '</div>' +
+      '<div class="chips mail-filters">' + pill('all', '全部') + pill('unread', '未读') + pill('nudge', '催办与审批') + pill('mail', '实验室邮件') + '</div>' +
       '<button type="button" class="btn btn-sm mail-readall" data-action="mail-readall" ' + (mail.unread ? '' : 'disabled') + '>' + icon('ok', 14) + '全部标为已读</button>' +
     '</div>';
 
-    if (!mail.loaded) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载收件箱…</div></div>';
+    if (!mail.loaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载收件箱…</div></div>';
 
     html += '<div class="mail-layout">' +
       '<div class="mail-list-panel">' +
@@ -1121,6 +1280,9 @@
     html += '<div class="mail-reader-panel">' + (sel ? (function () {
       const t = MAIL_TYPE[sel.type] || ['b-gray', '通知'];
       const fromName = sel.from || 'Peifeng Ji Lab';
+      const protoBtns = sel.protocol_request_id ? protoApprovalInlineBtns(sel.protocol_request_id) : '';
+      const hasNudgeJump = Boolean(sel.nudge_id || sel.type === 'nudge');
+      const hasProtoJump = Boolean(sel.protocol_request_id || sel.protocol_id || sel.type === 'protocol_request');
       return '<div class="mr-top"><div class="badge-row"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(sel.delivery_status) + '</div><span class="mr-time">' + esc(fmtTime(sel.created_at)) + '</span></div>' +
         '<h2 class="mr-subject">' + esc(sel.title || '(无主题)') + '</h2>' +
         '<div class="mr-meta-box">' +
@@ -1131,11 +1293,15 @@
           '</div>' +
         '</div>' +
         '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
-        ((sel.nudge_id || sel.type === 'nudge') ? '<div class="mr-foot"><button type="button" class="btn btn-primary btn-sm" data-action="nav" data-view="nudges">前往互相催办处理' + icon('arrow', 13) + '</button></div>' : '');
+        ((protoBtns || hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
+          protoBtns +
+          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (protoBtns ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
+          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (protoBtns || hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
+        '</div>' : '');
     })() : '<div class="mr-empty">' +
       '<div class="mr-empty-icon">' + mailCheckSvg(22) + '</div>' +
       '<div class="mr-empty-title">选择一封邮件或通知阅读</div>' +
-      '<div class="mr-empty-sub">组内任务催办提醒与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
+      '<div class="mr-empty-sub">组内任务催办、Protocol 权限审批与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
     '</div>') + '</div></div>';
 
     return html;
@@ -1202,16 +1368,24 @@
       const contact = received ? sender : recipient;
       const canReceive = received && n.status !== 'done' && n.status !== 'dismissed';
       const canCancel = !received && n.status === 'open';
+      const protoBtns = received && n.protocol_request_id ? protoApprovalInlineBtns(n.protocol_request_id) : '';
       return '<article class="card nudge-card ' + (n.status === 'open' ? 'nudge-open' : '') + '" data-row-id="' + esc(n.id) + '">' +
-        '<div class="card-top"><div class="ct-main"><div class="badge-row">' + nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
+        '<div class="card-top"><div class="ct-main"><div class="badge-row">' +
+        (n.protocol_request_id ? '<span class="badge b-pku">Protocol 审批催办</span>' : '') +
+        nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
         '<h3>' + esc(n.message || '未填写内容') + '</h3><div class="small muted">' + (received ? '来自 ' + esc(sender.name) : '发给 ' + esc(recipient.name)) + ' · ' + fmt(n.created_at) + '</div></div>' +
         (canCancel ? iconBtn('trash', '撤回催办', 'data-action="del" data-collection="nudges" data-id="' + esc(n.id) + '"', 'danger') : '') + '</div>' +
-        '<div class="nudge-meta">' + nudgeMailBadge(n) + (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
+        '<div class="nudge-meta">' + nudgeMailBadge(n) +
+        (n.protocol_title ? '<span>Protocol：' + esc(n.protocol_title) + '</span>' : '') +
+        (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
         (contact.email || contact.phone ? '<span class="nudge-contact">' + (contact.email ? '<a href="' + esc('mailto:' + contact.email) + '">发邮件</a>' : '') + (contact.phone ? '<a href="' + esc('sms:' + contact.phone) + '">发短信</a><a href="' + esc('tel:' + contact.phone) + '">打电话</a>' : '') + '</span>' : '') + '</div>' +
-        (canReceive ? '<div class="form-actions nudge-actions"><button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button></div>' : '') +
+        ((canReceive || protoBtns) ? '<div class="form-actions nudge-actions">' +
+          protoBtns +
+          (canReceive ? '<button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button>' : '') +
+        '</div>' : '') +
         '</article>';
     };
-    let html = sectionHead('互相催办', '成员之间可以针对任务或项目发起轻量提醒；电脑通知立即可用，邮件和短信需要配置对应服务商。', addBtn('nudges', '发起催办'));
+    let html = sectionHead('互相催办', '针对科研任务或 Protocol 权限发起提醒，支持工作台实时通知与实验室域名邮箱自动发信。', addBtn('nudges', '发起催办'));
     html += '<div class="mail-hint-banner"><span class="mhb-icon">' + mailCheckSvg(17) + '</span><div class="mhb-text"><strong>域名邮箱实时通知已启用</strong><span>发起催办后，系统会自动发信至对方 <code>@pfjilab.org</code> 专属邮箱（并抄送其绑定的个人常用邮箱），同时同步到「通知与邮箱」收件箱。</span></div></div>';
     html += '<div class="grid g2 nudge-columns"><div><div class="subhead"><h3>收到的催办</h3><span class="small muted">' + incoming.filter(function (n) { return n.status === 'open'; }).length + ' 条待处理</span></div>' +
       (incoming.length ? incoming.map(function (n) { return card(n, true); }).join('') : '<div class="card">' + empty('暂时没有收到催办', 'bell') + '</div>') + '</div>';
@@ -1220,17 +1394,380 @@
     return html;
   }
 
-  /* ---------- 视图：课题组 Protocol ---------- */
+  /* ---------- 视图：课题组 Protocol（锁定保护 + 申请查看 + 催办审批 + 授权管理） ---------- */
   function viewProtocols() {
-    const all = S.list('protocols').slice().sort(function (a, b) { return (a.status === 'archived') - (b.status === 'archived') || String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
-    const manage = S.can('manage');
-    let html = sectionHead('课题组 Protocol', '把样本、数据、命名、汇报和安全要求写成组内共同遵守的操作规范。', manage ? addBtn('protocols', '新建 Protocol') : '');
-    if (!all.length) return html + '<div class="card">' + empty('还没有课题组 Protocol', 'file', manage ? addBtn('protocols', '新建 Protocol') : '请让 PI 发布第一份 Protocol') + '</div>';
+    const all = S.list('protocols').slice().sort(function (a, b) {
+      return (a.status === 'archived') - (b.status === 'archived') || String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''));
+    });
+    const pendingList = pendingProtoApprovals();
+    let html = sectionHead('课题组 Protocol', '实验步骤与操作规范默认仅创建者与 PI 可见；其他成员可在线申请查阅权限或一键催办审批。', addBtn('protocols', '新建 Protocol'));
+
+    if (pendingList.length) {
+      html += '<section class="card proto-approval-card" aria-label="待审批的 Protocol 权限申请">' +
+        '<div class="proto-approval-head">' +
+          '<div class="proto-approval-title"><span class="proto-approval-icon">' + icon('unlock', 16) + '</span><span>待审批的 Protocol 权限申请</span><span class="badge b-amber">' + pendingList.length + ' 项待处理</span></div>' +
+          '<span class="small muted">批准后申请人可查阅完整步骤，系统将自动发送邮件通知</span>' +
+        '</div>' +
+        '<div class="proto-req-list">' + pendingList.map(function (r) {
+          const reqUser = S.member(r.requester_id) || { name: r.requester_name || '成员', color: '#7F261A' };
+          return '<div class="proto-req-row" data-row-id="' + esc(r.id) + '">' +
+            '<div class="proto-req-main">' +
+              avatar(reqUser, 34) +
+              '<div class="proto-req-info">' +
+                '<div class="proto-req-headline"><strong>' + esc(r.requester_name || reqUser.name) + '</strong> 申请查看 Protocol「<strong>' + esc(r.protocol_title || '未命名规范') + '</strong>」</div>' +
+                (r.reason ? '<div class="proto-req-reason">申请说明：' + esc(r.reason) + '</div>' : '') +
+                '<div class="proto-req-meta"><span>提交于 ' + esc(fmtTime(r.created_at)) + '</span>' +
+                  (r.last_reminded_at ? '<span class="badge b-pku">已催办 · ' + esc(fmtTime(r.last_reminded_at)) + '</span>' : '') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="proto-req-actions">' +
+              '<button type="button" class="btn btn-sm btn-sage" data-action="proto-approve" data-req-id="' + esc(r.id) + '">' + icon('ok', 13) + '批准授权</button>' +
+              '<button type="button" class="btn btn-sm" data-action="proto-reject" data-req-id="' + esc(r.id) + '">拒绝</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>' +
+      '</section>';
+    }
+
+    if (!all.length) return html + '<div class="card">' + empty('还没有课题组 Protocol，创建第一份标准操作规范', 'file', addBtn('protocols', '新建 Protocol')) + '</div>';
+
     return html + '<div class="grid g2 protocol-grid">' + all.map(function (p) {
-      const editable = manage, owner = member(p.owner_id || p.created_by);
-      return '<article class="card protocol-card ' + (p.status === 'archived' ? 'is-archived' : '') + '" data-row-id="' + esc(p.id) + '"><div class="card-top"><div class="ct-main"><div class="badge-row"><span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><div class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 维护人 ' + esc(owner.name) + '</div></div>' + (editable ? rowActions('protocols', p) : '') + '</div>' +
-        '<div class="protocol-content">' + esc(p.content || '暂无正文') + '</div><div class="small muted protocol-foot">最近更新：' + fmt(p.updated_at || p.created_at) + '</div></article>';
+      const owner = member(p.owner_id || p.created_by);
+      const authorName = p.author_name || owner.name || '课题组成员';
+      const locked = Boolean(p.locked);
+      const canManage = !locked && (Boolean(p.can_manage) || canEdit('protocols', p));
+
+      if (locked) {
+        const isPending = p.access_status === 'pending';
+        const isRejected = p.access_status === 'rejected';
+        return '<article class="card protocol-card is-locked ' + (p.status === 'archived' ? 'is-archived' : '') + '" data-row-id="' + esc(p.id) + '">' +
+          '<div class="card-top"><div class="ct-main">' +
+            '<div class="badge-row">' +
+              '<span class="proto-lock-pill">' + icon('lock', 12) + '仅创建者与 PI 可见</span>' +
+              (p.category ? '<span class="badge b-gray">' + esc(p.category) + '</span>' : '') +
+              '<span class="small muted">v' + esc(p.version || 1) + '</span>' +
+            '</div>' +
+            '<h3>' + esc(p.title) + '</h3>' +
+            '<div class="small muted">创建者 ' + esc(authorName) + ' · 更新于 ' + fmt(p.updated_at || p.created_at) + '</div>' +
+          '</div></div>' +
+          '<div class="proto-lock-box">' +
+            '<div>' +
+              (p.summary ? '<div class="proto-lock-summary">' + esc(p.summary) + '</div>' : '') +
+              '<div class="proto-lock-note" style="' + (p.summary ? 'margin-top:8px' : '') + '">' + icon('lock', 14) + '<span>详细实验步骤与正文受权限保护，经创建者或 PI 授权后即可完整查阅。</span></div>' +
+            '</div>' +
+            '<div class="proto-lock-cta">' +
+              (isPending
+                ? '<span class="badge b-amber">审批中' + (p.last_reminded_at ? ' · 上次催办 ' + esc(fmtTime(p.last_reminded_at)) : '') + '</span>' +
+                  '<button type="button" class="btn btn-sm btn-pku" data-action="proto-remind" data-id="' + esc(p.id) + '" data-req-id="' + esc(p.request_id || '') + '">' + icon('bell', 13) + '催办审批</button>'
+                : '<span class="small muted">' + (isRejected ? '上次申请未获通过，可补充说明重新申请' : '申请后自动通知创建者与 PI') + '</span>' +
+                  '<button type="button" class="btn btn-sm btn-primary" data-action="proto-request-open" data-id="' + esc(p.id) + '">' + icon('unlock', 13) + '申请查看权限</button>'
+              ) +
+            '</div>' +
+          '</div>' +
+        '</article>';
+      }
+
+      const approvedUsers = arr(p.approved_users);
+      return '<article class="card protocol-card ' + (p.status === 'archived' ? 'is-archived' : '') + '" data-row-id="' + esc(p.id) + '">' +
+        '<div class="card-top"><div class="ct-main">' +
+          '<div class="badge-row">' +
+            '<span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span>' +
+            (p.category ? '<span class="badge b-gray">' + esc(p.category) + '</span>' : '') +
+            '<span class="badge b-blue">' + (canManage ? '可管理 · 受控共享' : '已获授权可查阅') + '</span>' +
+            '<span class="small muted">v' + esc(p.version || 1) + '</span>' +
+          '</div>' +
+          '<h3>' + esc(p.title) + '</h3>' +
+          '<div class="small muted">' + esc(p.purpose || p.summary || '课题组标准操作规范') + ' · 创建者 ' + esc(authorName) + '</div>' +
+        '</div>' + (canManage ? rowActions('protocols', p) : '') + '</div>' +
+        '<div class="protocol-content">' + esc(p.content || '暂无正文') + '</div>' +
+        (canManage ? '<div class="proto-auth-strip">' +
+          '<span class="proto-auth-label">已授权成员：</span>' +
+          (approvedUsers.length ? approvedUsers.map(function (u) {
+            return '<span class="proto-user-chip">' + esc(u.name) +
+              '<button type="button" class="proto-revoke-btn" title="撤回查看权限" aria-label="撤回 ' + esc(u.name) + ' 的权限" data-action="proto-revoke" data-id="' + esc(p.id) + '" data-user-id="' + esc(u.id) + '" data-user-name="' + esc(u.name) + '">×</button></span>';
+          }).join('') : '<span class="small muted">仅创建者与 PI 可见（尚未额外授权其他成员）</span>') +
+        '</div>' : '') +
+        '<div class="small muted protocol-foot"><span>最近更新：' + fmt(p.updated_at || p.created_at) + '</span></div>' +
+      '</article>';
     }).join('') + '</div>';
+  }
+
+  /* ---------- 视图：吐槽墙 Lab Wall（课题组内部专属） ---------- */
+  const WALL_MOODS = [
+    { key: 'rant', label: '实验破防', emoji: '🧪' },
+    { key: 'daily', label: '科研日常', emoji: '☕' },
+    { key: 'wish', label: '仪器许愿', emoji: '✨' },
+    { key: 'idea', label: '灵感碎片', emoji: '💡' },
+    { key: 'joy', label: '快乐分享', emoji: '🎉' }
+  ];
+  const WALL_REACTS = [
+    { key: 'coffee', emoji: '☕', label: '续命' },
+    { key: 'fire', emoji: '🔥', label: '共鸣' },
+    { key: 'hug', emoji: '🤝', label: '抱抱' },
+    { key: 'cry', emoji: '😭', label: '破防' },
+    { key: 'clap', emoji: '🎉', label: '沾喜气' }
+  ];
+  const wall = {
+    posts: [], loaded: false, loading: false, posting: false,
+    filter: 'all', mood: 'rant', anonymous: true, alias: '', content: '',
+    openComments: {}, replyAnon: {}, replyText: {}
+  };
+  function normalizeWallMood(m) {
+    const raw = String(m || '').trim();
+    const hit = WALL_MOODS.filter(function (x) { return x.key === raw || x.label === raw; })[0];
+    if (hit) return hit;
+    if (/玄学|破防|算力|崩/.test(raw)) return { key: 'rant', label: raw || '实验破防', emoji: '🧪' };
+    if (/许愿|发刊|锦鲤/.test(raw)) return { key: 'wish', label: raw || '仪器许愿', emoji: '✨' };
+    if (/灵感|脑洞|约饭/.test(raw)) return { key: 'idea', label: raw || '灵感碎片', emoji: '💡' };
+    if (/快乐|Bunny|喜/.test(raw)) return { key: 'joy', label: raw || '快乐分享', emoji: '🎉' };
+    return { key: 'daily', label: raw || '科研日常', emoji: '☕' };
+  }
+  function loadWall(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { wall.loaded = true; return Promise.resolve(); }
+    if (wall.loading) return Promise.resolve();
+    wall.loading = true;
+    return S.request('/api/wall').then(function (out) {
+      wall.posts = arr(out && out.posts);
+      wall.loaded = true; wall.loading = false;
+      if (state.view === 'wall' && !document.querySelector('#view textarea:focus, #view input:focus')) render();
+      else if (!quiet) renderNav();
+    }).catch(function () {
+      wall.loaded = true; wall.loading = false;
+    });
+  }
+  function replaceWallPost(updated) {
+    if (!updated || !updated.id) return;
+    const idx = wall.posts.findIndex(function (p) { return p.id === updated.id; });
+    if (idx >= 0) wall.posts[idx] = updated; else wall.posts.unshift(updated);
+  }
+  function viewWall() {
+    const me = AuthAdapter.current() || {};
+    const filtered = wall.posts.filter(function (p) {
+      if (wall.filter === 'all') return true;
+      return normalizeWallMood(p.mood).key === wall.filter;
+    });
+    let html = '<section class="card wall-composer" aria-label="发布吐槽墙动态">' +
+      '<div class="wall-comp-head">' +
+        '<div class="wall-comp-title">' + icon('chat', 18) + '<span>课题组内部吐槽墙</span></div>' +
+        '<span class="wall-privacy-note">' + icon('lock', 12) + '内部专属空间 · 匿名发布绝不向成员公开真实身份</span>' +
+      '</div>' +
+      '<div class="wall-mood-row" role="group" aria-label="选择心情分类">' +
+        WALL_MOODS.map(function (m) {
+          const active = wall.mood === m.key;
+          return '<button type="button" class="wall-mood-pill ' + (active ? 'active' : '') + '" aria-pressed="' + active + '" data-action="wall-set-mood" data-value="' + m.key + '">' +
+            '<span>' + m.emoji + '</span><span>' + m.label + '</span></button>';
+        }).join('') +
+      '</div>' +
+      '<textarea id="wall-input" class="wall-textarea" rows="3" maxlength="1500" placeholder="记录今天的实验玄学、深夜破防瞬间、仪器许愿或科研小确幸…">' + esc(wall.content) + '</textarea>' +
+      '<div class="wall-comp-foot">' +
+        '<div class="wall-identity-bar">' +
+          '<div class="wall-mode-switch" role="group" aria-label="发布身份">' +
+            '<button type="button" class="wall-mode-btn ' + (wall.anonymous ? 'active' : '') + '" data-action="wall-set-anon" data-value="true">匿名发布</button>' +
+            '<button type="button" class="wall-mode-btn ' + (!wall.anonymous ? 'active' : '') + '" data-action="wall-set-anon" data-value="false">实名发布</button>' +
+          '</div>' +
+          (wall.anonymous
+            ? '<input type="text" id="wall-alias" class="wall-alias-input" maxlength="28" placeholder="自定义匿名马甲（留空随机分配）" value="' + esc(wall.alias) + '">'
+            : '<span class="wall-realname-hint">将以 <strong>' + esc(me.name || '当前成员') + '</strong> 实名展示</span>') +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" data-action="wall-submit" ' + (wall.posting ? 'disabled' : '') + '>' + (wall.posting ? '发布中…' : '发布上墙') + '</button>' +
+      '</div>' +
+    '</section>';
+
+    html += '<div class="wall-filter-bar">' +
+      '<div class="chips">' +
+        '<button type="button" class="chip ' + (wall.filter === 'all' ? 'active' : '') + '" data-action="wall-filter" data-value="all">全部 <span class="chip-count">' + wall.posts.length + '</span></button>' +
+        WALL_MOODS.map(function (m) {
+          const cnt = wall.posts.filter(function (p) { return normalizeWallMood(p.mood).key === m.key; }).length;
+          return '<button type="button" class="chip ' + (wall.filter === m.key ? 'active' : '') + '" data-action="wall-filter" data-value="' + m.key + '">' + m.emoji + ' ' + m.label + (cnt ? ' <span class="chip-count">' + cnt + '</span>' : '') + '</button>';
+        }).join('') +
+      '</div>' +
+      '<span class="small muted">共 ' + filtered.length + ' 条动态</span>' +
+    '</div>';
+
+    if (!wall.loaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载吐槽墙…</div></div>';
+    if (!filtered.length) return html + '<div class="card">' + empty(wall.posts.length ? '该分类下还没有动态，换个心情看看吧' : '吐槽墙还空着，写下第一条科研日常或实验吐槽吧', 'chat') + '</div>';
+
+    html += '<div class="wall-grid">' + filtered.map(function (p) {
+      const mm = normalizeWallMood(p.mood);
+      const disp = p.display_name || (p.anonymous ? '匿名研究员' : '课题组成员');
+      const reacts = p.reactions || {};
+      const mine = arr(p.my_reactions);
+      const comments = arr(p.comments);
+      const isOpen = Boolean(wall.openComments[p.id]);
+      const replyIsAnon = wall.replyAnon[p.id] !== false;
+      const replyVal = wall.replyText[p.id] || '';
+      return '<article class="wall-card" data-mood="' + esc(mm.key) + '" data-row-id="' + esc(p.id) + '">' +
+        '<div class="wc-head">' +
+          '<span class="wc-avatar ' + (p.anonymous ? 'is-anon' : '') + '" aria-hidden="true">' + esc(p.anonymous ? mm.emoji : senderInitial(disp)) + '</span>' +
+          '<div class="wc-meta">' +
+            '<div class="wc-author-row"><span class="wc-author">' + esc(disp) + '</span>' + (p.anonymous ? '<span class="wc-anon-tag">匿名</span>' : '') + '</div>' +
+            '<div class="wc-time">' + esc(fmtTime(p.created_at) || fmt(p.created_at)) + '</div>' +
+          '</div>' +
+          '<span class="wc-mood-tag"><span>' + mm.emoji + '</span><span>' + esc(mm.label) + '</span></span>' +
+          (p.can_delete ? iconBtn('trash', '删除这条动态', 'data-action="wall-del" data-id="' + esc(p.id) + '"', 'danger') : '') +
+        '</div>' +
+        '<div class="wc-body">' + esc(p.content || '') + '</div>' +
+        '<div class="wc-foot">' +
+          '<div class="wc-reacts">' + WALL_REACTS.map(function (r) {
+            const count = Number(reacts[r.key]) || 0;
+            const on = mine.indexOf(r.key) >= 0;
+            return '<button type="button" class="wc-react ' + (on ? 'active' : '') + '" title="' + r.label + '" aria-pressed="' + on + '" data-action="wall-react" data-id="' + esc(p.id) + '" data-emoji="' + r.key + '">' +
+              '<span>' + r.emoji + '</span>' + (count ? '<span class="rc-num">' + count + '</span>' : '') + '</button>';
+          }).join('') + '</div>' +
+          '<button type="button" class="wc-comment-toggle ' + (isOpen ? 'open' : '') + '" data-action="wall-toggle-comments" data-id="' + esc(p.id) + '">' +
+            icon('chat', 14) + '<span>' + (comments.length ? comments.length + ' 条回应' : '回应') + '</span>' +
+          '</button>' +
+        '</div>' +
+        (isOpen ? '<div class="wc-comments">' +
+          (comments.length ? '<div class="wc-comment-list">' + comments.map(function (c) {
+            return '<div class="wc-comment-item">' +
+              '<div class="wc-comment-top"><strong>' + esc(c.display_name || (c.anonymous ? '匿名同门' : '成员')) + '</strong>' +
+                (c.anonymous ? '<span class="wc-anon-tag">匿名</span>' : '') +
+                '<span>' + esc(fmtTime(c.created_at)) + '</span>' +
+                (c.can_delete ? iconBtn('trash', '删除回应', 'data-action="wall-del-comment" data-id="' + esc(p.id) + '" data-cid="' + esc(c.id) + '"', 'danger') : '') +
+              '</div>' +
+              '<div class="wc-comment-text">' + esc(c.content || '') + '</div>' +
+            '</div>';
+          }).join('') + '</div>' : '') +
+          '<div class="wc-reply-row">' +
+            '<button type="button" class="wc-reply-anon ' + (replyIsAnon ? 'is-anon' : '') + '" data-action="wall-reply-anon" data-id="' + esc(p.id) + '" title="切换匿名或实名回应">' + (replyIsAnon ? '匿名' : '实名') + '</button>' +
+            '<input type="text" class="wc-reply-input" id="wall-reply-' + esc(p.id) + '" data-wall-reply="' + esc(p.id) + '" maxlength="500" placeholder="写下你的回应…" value="' + esc(replyVal) + '">' +
+            '<button type="button" class="btn btn-sm btn-primary wc-reply-send" data-action="wall-send-comment" data-id="' + esc(p.id) + '">发送</button>' +
+          '</div>' +
+        '</div>' : '') +
+      '</article>';
+    }).join('') + '</div>';
+
+    return html;
+  }
+  function syncWallComposerDom() {
+    const box = document.getElementById('wall-input');
+    if (box) wall.content = box.value;
+    const al = document.getElementById('wall-alias');
+    if (al) wall.alias = al.value;
+  }
+  function wallClick(a, el) {
+    if (a === 'wall-set-mood') { syncWallComposerDom(); wall.mood = el.dataset.value; render(); return true; }
+    if (a === 'wall-set-anon') { syncWallComposerDom(); wall.anonymous = el.dataset.value === 'true'; render(); return true; }
+    if (a === 'wall-filter') { syncWallComposerDom(); wall.filter = el.dataset.value; render(); return true; }
+    if (a === 'wall-toggle-comments') {
+      syncWallComposerDom();
+      const id = el.dataset.id;
+      wall.openComments[id] = !wall.openComments[id];
+      render();
+      return true;
+    }
+    if (a === 'wall-reply-anon') {
+      syncWallComposerDom();
+      const id = el.dataset.id;
+      wall.replyAnon[id] = wall.replyAnon[id] === false;
+      render();
+      return true;
+    }
+    if (a === 'wall-submit') {
+      syncWallComposerDom();
+      const content = wall.content.trim();
+      if (!content) { toast('请先写下想发布的内容', 'error'); const b = document.getElementById('wall-input'); if (b) b.focus(); return true; }
+      if (!S.isOnline()) {
+        const me = AuthAdapter.current() || {};
+        wall.posts.unshift({
+          id: 'wp-' + Date.now(), content: content, mood: wall.mood, anonymous: wall.anonymous,
+          display_name: wall.anonymous ? (wall.alias.trim() || '深夜摇菌人') : (me.name || '演示成员'),
+          can_delete: true, reactions: {}, my_reactions: [], comments: [], created_at: new Date().toISOString()
+        });
+        wall.content = ''; toast('已发布到吐槽墙', 'success'); render(); return true;
+      }
+      wall.posting = true; render();
+      S.request('/api/wall', { method: 'POST', body: { content: content, mood: wall.mood, anonymous: wall.anonymous, alias: wall.anonymous ? wall.alias.trim() : '' } }).then(function (out) {
+        wall.posting = false; wall.content = '';
+        if (out && out.post) wall.posts.unshift(out.post);
+        wall.filter = 'all';
+        toast('已发布到吐槽墙', 'success'); render();
+      }).catch(function (err) {
+        wall.posting = false; render();
+        toast('发布失败：' + (err && err.message ? err.message : '请重试'), 'error');
+      });
+      return true;
+    }
+    if (a === 'wall-react') {
+      syncWallComposerDom();
+      const id = el.dataset.id, emoji = el.dataset.emoji;
+      if (!S.isOnline()) {
+        const p = wall.posts.filter(function (x) { return x.id === id; })[0];
+        if (p) {
+          p.reactions = p.reactions || {}; p.my_reactions = arr(p.my_reactions);
+          const idx = p.my_reactions.indexOf(emoji);
+          if (idx >= 0) { p.my_reactions.splice(idx, 1); p.reactions[emoji] = Math.max(0, (p.reactions[emoji] || 1) - 1); }
+          else { p.my_reactions.push(emoji); p.reactions[emoji] = (p.reactions[emoji] || 0) + 1; }
+          render();
+        }
+        return true;
+      }
+      S.request('/api/wall/' + encodeURIComponent(id) + '/react', { method: 'POST', body: { emoji: emoji } }).then(function (out) {
+        if (out && out.post) replaceWallPost(out.post);
+        render();
+      }).catch(function (err) { toast('互动失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+      return true;
+    }
+    if (a === 'wall-send-comment') {
+      syncWallComposerDom();
+      const id = el.dataset.id;
+      const input = document.getElementById('wall-reply-' + id);
+      const text = (input ? input.value : (wall.replyText[id] || '')).trim();
+      if (!text) { toast('请填写回应内容', 'error'); if (input) input.focus(); return true; }
+      const anon = wall.replyAnon[id] !== false;
+      if (!S.isOnline()) {
+        const p = wall.posts.filter(function (x) { return x.id === id; })[0];
+        const me = AuthAdapter.current() || {};
+        if (p) {
+          p.comments = arr(p.comments);
+          p.comments.push({ id: 'wc-' + Date.now(), content: text, anonymous: anon, display_name: anon ? '匿名同门' : (me.name || '成员'), created_at: new Date().toISOString(), can_delete: true });
+          wall.replyText[id] = ''; render();
+        }
+        return true;
+      }
+      el.disabled = true;
+      S.request('/api/wall/' + encodeURIComponent(id) + '/comment', { method: 'POST', body: { content: text, anonymous: anon } }).then(function (out) {
+        wall.replyText[id] = '';
+        if (out && out.post) replaceWallPost(out.post);
+        render();
+      }).catch(function (err) {
+        el.disabled = false;
+        toast('发送失败：' + (err && err.message ? err.message : '请重试'), 'error');
+      });
+      return true;
+    }
+    if (a === 'wall-del') {
+      const id = el.dataset.id;
+      confirmDialog({ title: '删除这条吐槽墙动态？', body: '删除后不可恢复。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        if (!S.isOnline()) { wall.posts = wall.posts.filter(function (x) { return x.id !== id; }); render(); return; }
+        S.request('/api/wall/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+          wall.posts = wall.posts.filter(function (x) { return x.id !== id; });
+          toast('动态已删除', 'success'); render();
+        }).catch(function (err) { toast('删除失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+      });
+      return true;
+    }
+    if (a === 'wall-del-comment') {
+      const id = el.dataset.id, cid = el.dataset.cid;
+      confirmDialog({ title: '删除这条回应？', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        if (!S.isOnline()) {
+          const p = wall.posts.filter(function (x) { return x.id === id; })[0];
+          if (p) { p.comments = arr(p.comments).filter(function (c) { return c.id !== cid; }); render(); }
+          return;
+        }
+        S.request('/api/wall/' + encodeURIComponent(id) + '/comments/' + encodeURIComponent(cid), { method: 'DELETE' }).then(function () {
+          const p = wall.posts.filter(function (x) { return x.id === id; })[0];
+          if (p) p.comments = arr(p.comments).filter(function (c) { return c.id !== cid; });
+          toast('回应已删除', 'success'); render();
+        }).catch(function (err) { toast('删除失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+      });
+      return true;
+    }
+    return false;
   }
 
   /* ---------- 视图：设置 ---------- */
@@ -1268,8 +1805,6 @@
       '<li><strong>复盘统计</strong><span>上报记录、标签与任务完成情况会进入「可视化复盘」。</span></li></ol></div>' +
       '</div>' +
       '<div class="stack">' +
-      '<div class="card">' + sectionHead('外观', '默认「暗场」显微视觉；明场适合白天强光环境') +
-      chips('set-theme', [{ label: '暗场 · 深色', value: 'dark' }, { label: '明场 · 浅色', value: 'light' }, { label: '跟随系统', value: 'auto' }], Theme.mode()) + '</div>' +
       '<div class="card">' + sectionHead('电脑通知', '工作台页面打开时，由浏览器发出提醒',
         nStatus === 'enabled' ? '<button type="button" class="btn btn-sm" data-action="disable-notifications">关闭通知</button>' :
         '<button type="button" class="btn btn-sm btn-primary" data-action="enable-notifications" ' + (nStatus === 'unsupported' ? 'disabled' : '') + '>' + icon('bell', 14) + '开启通知</button>') +
@@ -1349,10 +1884,12 @@
     ] },
     protocols: { title: '课题组 Protocol', fields: [
       { k: 'title', l: 'Protocol 标题', t: 'text', req: true },
-      { k: 'purpose', l: '适用范围 / 目的', t: 'text', ph: '例如：所有细胞实验与样本命名' },
-      { k: 'status', l: '状态', t: 'select', o: ['active', 'archived'], labels: ['生效中', '已归档'], w: 'half', def: function () { return 'active'; } },
+      { k: 'category', l: '分类', t: 'select', o: ['分子与细胞实验', '空间组学与芯片', '测序与建库', '生信分析流程', '样本与数据规范', '仪器与安全'], w: 'half' },
       { k: 'version', l: '版本号', t: 'number', min: 1, max: 999, w: 'half', def: function () { return 1; } },
-      { k: 'content', l: '正文', t: 'textarea', req: true }
+      { k: 'purpose', l: '适用范围 / 目的', t: 'text', ph: '例如：适用于组织切片制备与质控' },
+      { k: 'summary', l: '目录简介（未授权成员可见）', t: 'text', ph: '简述该 Protocol 的用途，正文步骤仅对授权成员与 PI 可见' },
+      { k: 'status', l: '状态', t: 'select', o: ['active', 'archived'], labels: ['生效中', '已归档'], w: 'half', def: function () { return 'active'; } },
+      { k: 'content', l: '详细步骤与正文（受权限保护）', t: 'textarea', req: true }
     ] },
     nudges: { title: '催办', fields: [
       { k: 'recipient_id', l: '催办对象', t: 'member', req: true },
@@ -1360,7 +1897,7 @@
       { k: 'task_id', l: '关联任务', t: 'task', w: 'half' },
       { k: 'due_date', l: '希望完成日期', t: 'date', w: 'half', def: function () { return shift(3); } },
       { k: 'priority', l: '优先级', t: 'select', o: ['高', '中', '低'], w: 'half', def: function () { return '中'; } },
-      { k: 'channels', l: '通知方式', t: 'select', o: ['in_app', 'email', 'sms'], labels: ['仅电脑通知', '电脑通知 + 邮件（需配置）', '电脑通知 + 短信（需配置）'], def: function () { return 'in_app'; } },
+      { k: 'channels', l: '通知方式', t: 'select', o: ['email', 'in_app'], labels: ['工作台通知 + 实验室域名邮箱直达（推荐）', '仅工作台页面通知'], def: function () { return 'email'; } },
       { k: 'message', l: '催办内容', t: 'textarea', req: true }
     ] },
     members: { title: '课题组成员', fields: [
@@ -1525,8 +2062,7 @@
       { label: '新建日程', icon: 'plus', run: function () { setView('calendar'); openForm('events'); } },
       { label: '新建实验记录', icon: 'plus', run: function () { setView('experiments'); openForm('experiments'); } },
       { label: '打开实验计时器', icon: 'timer', run: function () { if (window.LabTimers) window.LabTimers.toggle(true); } },
-      { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } },
-      { label: Theme.isDark() ? '切换到浅色模式' : '切换到深色模式', icon: Theme.isDark() ? 'sun' : 'moon', run: function () { Theme.toggle(); } }
+      { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } }
     ].forEach(function (a) { if (!q || hit(a.label)) push({ icon: a.icon, label: a.label, hint: '操作', run: a.run }); });
     if (!q) return out;
     const sources = [
@@ -1694,7 +2230,7 @@
   const VIEWS = {
     overview: viewOverview, daily: viewDaily, projects: viewProjects, tasks: viewTasks,
     experiments: viewExperiments, papers: viewPapers, calendar: viewCalendar, analyses: viewAnalyses, reviews: viewReviews,
-    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, members: viewMembers, settings: viewSettings
+    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, wall: viewWall, members: viewMembers, settings: viewSettings
   };
   function render() {
     const root = document.getElementById('view');
@@ -1730,6 +2266,7 @@
     const changed = state.view !== v;
     state.view = v;
     if (location.hash !== '#/' + v) location.hash = '#/' + v;
+    if (v === 'wall' && S.isOnline()) loadWall(true);
     render();
     if (changed && !state.flashId) window.scrollTo(0, 0);
   }
@@ -1766,7 +2303,7 @@
     state.flashId = t.id;
     toast('已移到「' + statusText(status) + '」', 'success'); render();
   }
-  const RECORD_NAMES = { projects: '项目', tasks: '任务', papers: '文献', events: '日程', analyses: '分析记录', experiments: '实验记录', reviews: '复盘记录', logs: '上报记录', weekly_reports: '周报存档', members: '成员' };
+  const RECORD_NAMES = { projects: '项目', tasks: '任务', papers: '文献', events: '日程', analyses: '分析记录', experiments: '实验记录', reviews: '复盘记录', logs: '上报记录', weekly_reports: '周报存档', protocols: 'Protocol', nudges: '催办', members: '成员' };
   function removeRecord(c, id) {
     const row = S.find(c, id);
     if (!row) return;
@@ -1799,9 +2336,9 @@
     if (a === 'pal-run') { runPalette(Number(el.dataset.index)); return; }
     if (a === 'open-sidebar') { openSidebar(); return; }
     if (a === 'close-sidebar') { closeSidebar(); return; }
-    if (a === 'toggle-theme') { Theme.toggle(); return; }
-    if (a === 'set-theme') { Theme.set(el.dataset.value); render(); return; }
     if (mailClick(a, el)) return;
+    if (protoClick(a, el)) return;
+    if (wallClick(a, el)) return;
     if (a === 'nav') { setView(el.dataset.view); return; }
     if (a === 'go-report') { goReport(); return; }
     if (a === 'new') {
@@ -1839,6 +2376,7 @@
     }
     if (a === 'task-clear') { state.taskQuery = ''; state.taskProject = ''; state.taskAssignee = ''; render(); return; }
     if (a === 'project-filter') { state.projectFilter = el.dataset.value; render(); return; }
+    if (a === 'project-member-clear') { state.projectMember = ''; render(); return; }
     if (a === 'project-tasks') { state.taskQuery = ''; state.taskAssignee = ''; state.taskProject = el.dataset.id; setView('tasks'); return; }
     if (a === 'add-milestone') { openMilestoneForm(el.dataset.id); return; }
     if (a === 'del-milestone') {
@@ -1986,6 +2524,21 @@
   document.addEventListener('submit', function (e) {
     const form = e.target;
     if (form.id === 'modal-form') { e.preventDefault(); submitForm(form); return; }
+    if (form.id === 'proto-request-form') {
+      e.preventDefault();
+      const protoId = form.dataset.id, reason = val('proto-req-reason').trim();
+      const btn = form.querySelector('[type="submit"]');
+      if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+      S.request('/api/protocols/' + encodeURIComponent(protoId) + '/request', { method: 'POST', body: { reason: reason } }).then(function () {
+        closeModal();
+        toast('已提交查看申请，系统已邮件通知创建者与 PI', 'success');
+        return syncProtoState();
+      }).catch(function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '提交查看申请'; }
+        toast('申请失败：' + (err && err.message ? err.message : '请重试'), 'error');
+      });
+      return;
+    }
     if (form.id === 'milestone-form') {
       e.preventDefault();
       const title = val('ms-title').trim(), due = val('ms-due');
@@ -2032,6 +2585,9 @@
   document.addEventListener('input', function (e) {
     if (onSearchInput(e)) return;
     if (e.target.id === 'rf-content' || e.target.id === 'rf-date' || e.target.id === 'rf-hours' || e.target.id === 'rf-project') readReport();
+    if (e.target.id === 'wall-input') wall.content = e.target.value;
+    if (e.target.id === 'wall-alias') wall.alias = e.target.value;
+    if (e.target.dataset && e.target.dataset.wallReply) wall.replyText[e.target.dataset.wallReply] = e.target.value;
   });
   document.addEventListener('compositionend', function (e) { onSearchInput({ target: e.target, isComposing: false }); });
   document.addEventListener('keydown', function (e) {
@@ -2048,6 +2604,12 @@
       if (e.key === 'Enter') { e.preventDefault(); runPalette(palette.index); }
       return;
     }
+    if (e.key === 'Enter' && !e.isComposing && e.target && e.target.dataset && e.target.dataset.wallReply) {
+      e.preventDefault();
+      const sendBtn = document.querySelector('[data-action="wall-send-comment"][data-id="' + e.target.dataset.wallReply + '"]');
+      if (sendBtn) sendBtn.click();
+      return;
+    }
     if (e.key === 'Escape') { if (modalOpen()) closeModal(); else closeSidebar(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     if (e.key === '/' && !typing && !modalOpen() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); return; }
@@ -2058,21 +2620,20 @@
     gPending = 0;
     if (k === 'g') { gPending = Date.now(); return; }
     if (k === 't' && window.LabTimers) { e.preventDefault(); window.LabTimers.toggle(); return; }
-    if (k === 'l') { e.preventDefault(); Theme.toggle(); render(); return; }
     if (k === 'n' && NEW_FOR[state.view]) { e.preventDefault(); openForm(NEW_FOR[state.view], null, state.view === 'tasks' && state.taskProject ? { project_id: state.taskProject } : {}); }
   });
 
   /* 键盘快捷键：g + 字母跳转，n 新建，t 计时器，? 帮助 */
   let gPending = 0;
-  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', k: 'protocols', m: 'members', s: 'settings' };
-  const NEW_FOR = { projects: 'projects', tasks: 'tasks', experiments: 'experiments', papers: 'papers', calendar: 'events', analyses: 'analyses', reviews: 'reviews', nudges: 'nudges' };
+  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', i: 'mailbox', u: 'nudges', k: 'protocols', w: 'wall', m: 'members', s: 'settings' };
+  const NEW_FOR = { projects: 'projects', tasks: 'tasks', experiments: 'experiments', papers: 'papers', calendar: 'events', analyses: 'analyses', reviews: 'reviews', nudges: 'nudges', protocols: 'protocols' };
   function openShortcuts() {
     const mod = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
     const row = function (keys, text) { return '<div class="kb-row"><span class="kb-keys">' + keys.map(function (x) { return '<kbd>' + x + '</kbd>'; }).join('<i>then</i>') + '</span><span>' + text + '</span></div>'; };
     const go = Object.keys(GOTO).map(function (key) { return row(['G', key.toUpperCase()], TITLES[GOTO[key]][1]); }).join('');
     showModal('<div class="modal-head"><h3>' + icon('keyboard', 18) + ' 键盘快捷键</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
       '<div class="modal-body"><div class="kb-section hud">General</div>' +
-      row([mod + ' K'], '搜索与跳转') + row(['/'], '搜索与跳转') + row(['N'], '在当前页面新建') + row(['T'], '实验计时器') + row(['L'], '明场 / 暗场切换') + row(['?'], '显示本面板') + row(['Esc'], '关闭弹窗 / 面板') +
+      row([mod + ' K'], '搜索与跳转') + row(['/'], '搜索与跳转') + row(['N'], '在当前页面新建') + row(['T'], '实验计时器') + row(['?'], '显示本面板') + row(['Esc'], '关闭弹窗 / 面板') +
       '<div class="kb-section hud">Go to</div><div class="kb-grid">' + go + '</div></div>');
   }
 
@@ -2115,7 +2676,6 @@
     state.view = v; closeSidebar(); closePalette(); render(); window.scrollTo(0, 0);
   });
   document.getElementById('quick-report').addEventListener('click', goReport);
-  Theme.onChange(renderChrome);
   S.onError(function (err) {
     toast('同步失败：' + (err && err.message ? err.message : '请检查网络后重试'), 'error');
     render();
@@ -2124,7 +2684,11 @@
   renderChrome();
   mountToday();
   render();
-  if (S.isOnline()) { loadMail(); setInterval(function () { if (!document.hidden) loadMail(true); }, 60000); }
+  if (S.isOnline()) {
+    loadMail();
+    loadWall(true);
+    setInterval(function () { if (!document.hidden) { loadMail(true); if (state.view === 'wall') loadWall(true); } }, 60000);
+  }
   if (window.LabNotifications) window.LabNotifications.check();
   }
   S.init().then(boot).catch(function (err) {
