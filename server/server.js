@@ -33,7 +33,14 @@ const ENV_AI_API_KEY = String(process.env.AI_API_KEY || '');
 const ENV_AI_MODEL = process.env.AI_MODEL || '';
 const ENV_AI_PROVIDER = process.env.AI_PROVIDER || '国模';
 const ENV_AI_CHAT_PATH = process.env.AI_CHAT_PATH || '/chat/completions';
-const AI_TIMEOUT_MS = Math.max(5000, Math.min(120000, Number(process.env.AI_TIMEOUT_MS || 45000)));
+const AI_TIMEOUT_MS = Math.max(90000, Math.min(300000, Number(process.env.AI_TIMEOUT_MS || 120000)));
+const ENV_AI_REASONING = process.env.AI_REASONING_EFFORT || '';
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const MAIL_FROM = process.env.MAIL_FROM || 'Peifeng Ji Lab <noreply@pfjilab.org>';
+const MAIL_INBOUND_SECRET = process.env.MAIL_INBOUND_SECRET || '';
+const LAB_DOMAIN = 'pfjilab.org';
+let pinyinPro = null;
+try { pinyinPro = require('pinyin-pro'); } catch (_) {}
 
 const COLLECTIONS = new Set([
   'projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews',
@@ -67,6 +74,7 @@ function effectiveAIConfig() {
     baseUrl: String(stored.baseUrl || ENV_AI_BASE_URL || '').trim().replace(/\/$/, ''),
     model: safeText(stored.model || ENV_AI_MODEL, 200),
     chatPath: safeText(stored.chatPath || ENV_AI_CHAT_PATH, 300) || '/chat/completions',
+    reasoningEffort: ['low', 'medium', 'high', 'xhigh'].includes(stored.reasoningEffort || ENV_AI_REASONING) ? (stored.reasoningEffort || ENV_AI_REASONING) : '',
     apiKey: ENV_AI_API_KEY
   };
 }
@@ -77,6 +85,7 @@ function publicAIConfig() {
     baseUrl: config.baseUrl,
     model: config.model,
     chatPath: config.chatPath,
+    reasoningEffort: config.reasoningEffort,
     configured: Boolean(config.baseUrl && config.apiKey && config.model)
   };
 }
@@ -186,6 +195,77 @@ function publicUser(user) {
     status: user.status, created_at: user.created_at
   };
 }
+function publicSelf(user) {
+  const out = publicUser(user); if (!out) return out;
+  out.lab_email = user.lab_email || ''; out.personal_email = user.personal_email || '';
+  out.email_notify_enabled = user.email_notify_enabled !== false;
+  out.welcome_notice_pending = !user.welcome_notice_seen_at;
+  out.unread_notifications = (db.mail_items || []).filter(m => m.user_id === user.id && !m.read_at).length;
+  return out;
+}
+function publicMember(user) { const out = publicUser(user); if (out) out.lab_email = user.lab_email || ''; return out; }
+function asciiSlug(value) {
+  return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+function nameToLocal(name) {
+  const text = String(name || '').trim();
+  let out = '';
+  if (/[\u4e00-\u9fff]/.test(text) && pinyinPro) {
+    out = asciiSlug(pinyinPro.pinyin(text.replace(/[^\u4e00-\u9fffA-Za-z\s]/g, ''), { toneType: 'none', type: 'array', v: true }).join('').replace(/ü/g, 'v'));
+  } else out = asciiSlug(text);
+  return (out || 'member').slice(0, 40);
+}
+function makeLabEmail(name, phone, selfId) {
+  const base = nameToLocal(name) + String(phone || '').replace(/\D/g, '');
+  let addr = base + '@' + LAB_DOMAIN, n = 2;
+  while ((db.users || []).some(u => u.id !== selfId && u.lab_email === addr)) addr = base + n++ + '@' + LAB_DOMAIN;
+  return addr;
+}
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+async function sendMail(to, subject, text, html, headers) {
+  const list = Array.from(new Set((Array.isArray(to) ? to : [to]).filter(Boolean)));
+  if (!list.length) return { status: 'off' };
+  if (!RESEND_API_KEY) return { status: 'queued', error: 'mail_not_configured' };
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + RESEND_API_KEY, 'Content-Type': 'application/json', 'User-Agent': 'pfjilab-work/1.0' },
+      body: JSON.stringify({ from: MAIL_FROM, to: list, subject, text, html, headers: headers || undefined })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return { status: 'error', error: safeText(data.message || ('http_' + r.status), 200) };
+    return { status: 'sent', id: data.id };
+  } catch (err) { return { status: 'error', error: safeText(err && err.message, 200) }; }
+}
+function addMailItem(user, fields) {
+  const item = Object.assign({ id: id('ntf'), user_id: user.id, workspace_id: user.workspace_id, type: 'nudge', title: '', body: '', from: '', created_at: now(), read_at: null, delivery_status: null }, fields);
+  db.mail_items.unshift(item); if (db.mail_items.length > 20000) db.mail_items.length = 20000;
+  return item;
+}
+function welcomeBody(user) {
+  return `你好 ${user.name}，课题组已为你开通专属邮箱：${user.lab_email}。今后任务催办（催办）和课题组提醒将直接发送到该邮箱，你也可以在设置中绑定常用个人邮箱接收转发。`;
+}
+function ensureWelcome(user) {
+  if (!db.mail_items.some(m => m.user_id === user.id && m.type === 'welcome')) {
+    addMailItem(user, { type: 'welcome', title: '你的课题组邮箱已开通', body: welcomeBody(user), from: 'Peifeng Ji Lab' });
+  }
+}
+function backfillMail() {
+  let changed = false;
+  for (const u of db.users) {
+    if (!u.lab_email) {
+      if (u.email && u.email.endsWith('@' + LAB_DOMAIN)) u.lab_email = u.email;
+      else {
+        if (u.email && !u.personal_email) u.personal_email = u.email;
+        u.lab_email = makeLabEmail(u.name, u.phone, u.id);
+      }
+      changed = true;
+    }
+    if (u.welcome_notice_seen_at === undefined) { u.welcome_notice_seen_at = null; changed = true; }
+    if (u.email_notify_enabled === undefined) { u.email_notify_enabled = true; changed = true; }
+    if (!u.welcome_notice_seen_at && !db.mail_items.some(m => m.user_id === u.id && m.type === 'welcome')) { ensureWelcome(u); changed = true; }
+  }
+  return changed;
+}
 function defaultDb() {
   const workspace = newWorkspace(process.env.WORKSPACE_NAME || '我的课题组');
   workspace.id = 'ws_default';
@@ -199,7 +279,8 @@ function defaultDb() {
     projects: [], tasks: [], papers: [], events: [], analyses: [], experiments: [],
     daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [],
     sessions: {}, notification_subscriptions: [], notification_preferences: [],
-    audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH } }
+    audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH, reasoningEffort: ENV_AI_REASONING } },
+    mail_items: []
   };
 }
 
@@ -209,6 +290,7 @@ async function ensureDb() {
     try { db = JSON.parse(await fsp.readFile(DATA_FILE, 'utf8')); }
     catch (_) { db = defaultDb(); await persist(); }
     normalizeDb();
+    if (backfillMail()) await persist();
   }
   return db;
 }
@@ -233,6 +315,9 @@ function normalizeDb() {
     db[c] = Array.isArray(db[c]) ? db[c] : [];
     db[c].forEach(row => { row.workspace_id = row.workspace_id || fallbackWorkspaceId; });
   }
+  if (!Array.isArray(db.mail_items)) db.mail_items = [];
+  if (db.settings.ai.model === 'gpt-5.6-sol' && ENV_AI_MODEL && ENV_AI_MODEL !== 'gpt-5.6-sol') db.settings.ai.model = ENV_AI_MODEL;
+  if (!db.settings.ai.reasoningEffort && ENV_AI_REASONING) db.settings.ai.reasoningEffort = ENV_AI_REASONING;
   if (Array.isArray(db.audit_logs)) db.audit_logs.forEach(row => { row.workspace_id = row.workspace_id || fallbackWorkspaceId; });
   if (Array.isArray(db.users)) db.users.forEach(user => { user.workspace_id = user.workspace_id || fallbackWorkspaceId; });
 }
@@ -320,16 +405,22 @@ function readBinaryBody(req, limit) {
     req.on('error', reject);
   });
 }
+function normalizeCNPhone(value) {
+  return safeText(value, 20).replace(/[\s-]+/g, '');
+}
+function isValidCNPhone(value) {
+  return /^1[3-9]\d{9}$/.test(value);
+}
 function validateRegistration(body) {
   const name = safeText(body.name, 80);
   const mail = email(body.email);
-  const phone = safeText(body.phone, 40);
+  const phone = normalizeCNPhone(body.phone);
   const password = String(body.password || '');
   const academicRole = safeText(body.academic_role || body.role, 80);
   if (name.length < 2) return { error: '姓名至少需要 2 个字符' };
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return { error: '请输入有效邮箱' };
+  if (!isValidCNPhone(phone)) return { error: '请填写有效的 11 位中国大陆手机号' };
+  if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return { error: '请输入有效邮箱' };
   if (password.length < 8) return { error: '密码至少需要 8 位' };
-  if (phone && !/^[+\d][\d\s-]{5,20}$/.test(phone)) return { error: '手机号格式不正确' };
   return { name, email: mail, phone, academicRole, password };
 }
 function addAudit(user, action, entity, entityId, details) {
@@ -373,7 +464,7 @@ function cleanItem(collection, body, user, partial) {
     analyses: ['title', 'tool', 'dataset', 'script', 'result', 'project_id'],
     experiments: ['title', 'date', 'project_id', 'task_id', 'category', 'hypothesis', 'materials', 'procedure', 'observations', 'results', 'conclusion', 'next_steps'],
     reviews: ['period', 'content'],
-    daily_logs: ['date', 'project_id', 'content', 'hours', 'summary', 'applied'],
+    daily_logs: ['date', 'project_id', 'project_ids', 'content', 'hours', 'summary', 'applied'],
     weekly_reports: ['period', 'content', 'summary'],
     protocols: ['title', 'purpose', 'content', 'owner_id', 'status', 'version'],
     nudges: ['recipient_id', 'task_id', 'project_id', 'message', 'due_date', 'priority', 'status', 'channels']
@@ -397,6 +488,10 @@ function cleanItem(collection, body, user, partial) {
   }
   if (collection === 'daily_logs') {
     if (!partial) out.author_id = user.id;
+    if (given('project_id')) out.project_id = out.project_id === 'auto' ? '' : safeText(out.project_id, 100);
+    if (given('project_ids')) {
+      out.project_ids = Array.from(new Set((Array.isArray(out.project_ids) ? out.project_ids : []).map(x => safeText(x, 100)).filter(x => x && x !== 'auto'))).slice(0, 20);
+    }
     if (given('hours')) out.hours = Math.max(0, Math.min(24, Number(out.hours || 0)));
     if (given('content')) out.content = safeText(out.content, 20000);
   }
@@ -466,7 +561,7 @@ async function aiChat(system, userPrompt) {
     response = await fetch(endpoint, {
       method: 'POST', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify({ model: config.model, temperature: 0.2, messages: [{ role: 'system', content: system }, { role: 'user', content: userPrompt }] })
+      body: JSON.stringify({ model: config.model, ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : { temperature: 0.2 }), messages: [{ role: 'system', content: system }, { role: 'user', content: userPrompt }] })
     });
   } catch (err) {
     if (err && err.name === 'AbortError') throw new Error(`AI 服务响应超时（${Math.round(AI_TIMEOUT_MS / 1000)} 秒），已切换为规则整理`);
@@ -487,36 +582,153 @@ function parseJsonText(text) {
   }
   return null;
 }
+function projectTerms(p, tasks) {
+  const parts = [
+    p.title || '', p.goal || '', p.notes || '',
+    ...(Array.isArray(p.milestones) ? p.milestones.map(m => m && m.title || '') : []),
+    ...tasks.filter(t => t.project_id === p.id).map(t => t.title || '')
+  ].join(' ');
+  const en = (parts.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/g) || []);
+  const zh = [];
+  const runs = parts.match(/[\u4e00-\u9fa5]{2,}/g) || [];
+  for (const r of runs) {
+    zh.push(r);
+    for (let i = 0; i <= r.length - 2; i++) zh.push(r.slice(i, i + 2));
+  }
+  return Array.from(new Set([...en, ...zh])).filter(t => t.length >= 2);
+}
+
 function fallbackDaily(body, user, projects, tasks) {
   const text = safeText(body.content, 20000);
-  const project = projects.find(p => p.id === body.projectId) || projects[0];
+  const lower = text.toLowerCase();
+  const explicit = body.projectId && body.projectId !== 'auto' ? projects.find(p => p.id === body.projectId) : null;
   const done = /(完成|做完|定稿|提交|通过|结束|收尾)/.test(text);
+  const totalHours = Number(body.hours) || 4;
+  const baseDelta = Math.max(2, Math.min(9, Math.round(totalHours / 1.6) + (done ? 2 : 0)));
+
+  const matched = [];
+  if (explicit) {
+    matched.push({ projectId: explicit.id, title: explicit.title, delta: baseDelta, keywords: ['手动指定'], reason: '用户手动关联的项目', excerpt: text.slice(0, 90), hours: totalHours });
+  } else {
+    for (const p of projects) {
+      const hits = projectTerms(p, tasks).filter(term => lower.includes(term));
+      if (hits.length > 0) {
+        matched.push({
+          projectId: p.id, title: p.title, delta: baseDelta,
+          keywords: hits.slice(0, 4),
+          reason: `文本命中项目相关关键词：${hits.slice(0, 3).join('、')}`,
+          excerpt: text.slice(0, 90), hours: 0
+        });
+      }
+    }
+    if (matched.length > 1) {
+      const perDelta = Math.max(1, Math.round(baseDelta / matched.length));
+      const perHours = Math.round((totalHours / matched.length) * 10) / 10;
+      matched.forEach(m => { m.delta = perDelta; m.hours = perHours; });
+    } else if (matched.length === 1) {
+      matched[0].hours = totalHours;
+    }
+  }
+
+  const matchedSet = new Set(matched.map(m => m.projectId));
   const ownTasks = tasks.filter(t => t.assignee_id === user.id && t.status !== 'done');
-  const primary = ownTasks.find(t => !project || t.project_id === project.id) || ownTasks[0];
-  const delta = Math.max(2, Math.min(9, Math.round((Number(body.hours) || 4) / 1.6) + (done ? 2 : 0)));
+  const primary = ownTasks.find(t => matchedSet.has(t.project_id)) || (matchedSet.size ? null : ownTasks[0]);
   return {
     summary: `${user.name} 今日投入 ${Number(body.hours) || '—'} 小时：${text.slice(0, 90)}${text.length > 90 ? '…' : ''}`,
-    progress: project ? [{ projectId: project.id, title: project.title, delta }] : [],
+    progress: matched,
     taskUpdates: primary && (done || primary.status === 'todo') ? [{ taskId: primary.id, title: primary.title, from: primary.status, to: done ? 'done' : 'doing' }] : [],
     suggestions: ['把实验数据、结论或阻塞点补充到项目记录，方便组会复盘。'],
     tags: /(文献|综述|精读)/.test(text) ? ['文献阅读'] : (/(实验|样品|验证)/.test(text) ? ['实验'] : ['研究推进']),
     source: 'fallback', model: '服务端规则降级'
   };
 }
+
+function sanitizeDailyResult(parsed, base, projects, tasks, totalHours) {
+  const projById = new Map(projects.map(p => [p.id, p]));
+  const taskById = new Map(tasks.map(t => [t.id, t]));
+  const seenProj = new Set();
+  const rawProgress = Array.isArray(parsed.progress) ? parsed.progress : [];
+  const cleanProgress = [];
+  for (const item of rawProgress) {
+    if (!item || typeof item !== 'object') continue;
+    const pid = safeText(item.projectId, 100);
+    const p = projById.get(pid);
+    if (!p || seenProj.has(pid)) continue;
+    seenProj.add(pid);
+    const delta = Math.max(-20, Math.min(20, Math.round(Number(item.delta || 0))));
+    const hours = item.hours != null && Number.isFinite(Number(item.hours)) ? Math.max(0, Math.min(24, Math.round(Number(item.hours) * 10) / 10)) : null;
+    const keywords = (Array.isArray(item.keywords) ? item.keywords : []).map(k => safeText(k, 24)).filter(Boolean).slice(0, 4);
+    cleanProgress.push({
+      projectId: p.id,
+      title: p.title,
+      delta,
+      keywords,
+      reason: safeText(item.reason, 160),
+      excerpt: safeText(item.excerpt, 200),
+      hours
+    });
+  }
+
+  const seenTask = new Set();
+  const cleanTasks = [];
+  for (const u of (Array.isArray(parsed.taskUpdates) ? parsed.taskUpdates : [])) {
+    if (!u || typeof u !== 'object') continue;
+    const tid = safeText(u.taskId, 100);
+    const t = taskById.get(tid);
+    const to = safeText(u.to, 20);
+    if (!t || seenTask.has(tid) || !['todo', 'doing', 'done', 'delayed'].includes(to)) continue;
+    seenTask.add(tid);
+    cleanTasks.push({ taskId: t.id, title: t.title, from: t.status, to });
+  }
+
+  return {
+    summary: safeText(parsed.summary, 2000) || base.summary,
+    progress: cleanProgress,
+    taskUpdates: cleanTasks,
+    suggestions: (Array.isArray(parsed.suggestions) ? parsed.suggestions : base.suggestions).map(s => safeText(s, 300)).filter(Boolean).slice(0, 4),
+    tags: (Array.isArray(parsed.tags) ? parsed.tags : base.tags).map(t => safeText(t, 24)).filter(Boolean).slice(0, 5),
+    autoRouted: true
+  };
+}
+
 async function summarizeDaily(body, user) {
   const aiConfig = effectiveAIConfig();
   const projects = workspaceRows('projects', user);
   const tasks = workspaceRows('tasks', user);
   const base = fallbackDaily(body, user, projects, tasks);
+  const selectedProjectId = body.projectId || 'auto';
   const prompt = JSON.stringify({
-    date: body.date || now().slice(0, 10), member: publicUser(user), content: safeText(body.content, 20000), hours: Number(body.hours || 0),
-    projects: projects.slice(0, 50).map(p => ({ id: p.id, title: p.title, progress: p.progress, deadline: p.deadline })),
+    date: body.date || now().slice(0, 10),
+    member: { id: user.id, name: user.name, academic_role: user.academic_role },
+    selectedProjectId,
+    content: safeText(body.content, 20000),
+    hours: Number(body.hours || 0),
+    projects: projects.slice(0, 50).map(p => ({
+      id: p.id, title: p.title, kind: p.kind || '', goal: p.goal || '',
+      progress: p.progress || 0, deadline: p.deadline || '',
+      notes: safeText(p.notes || '', 400),
+      milestones: (Array.isArray(p.milestones) ? p.milestones : []).slice(0, 12).map(m => m && m.title || '').filter(Boolean)
+    })),
     tasks: tasks.slice(0, 100).map(t => ({ id: t.id, title: t.title, status: t.status, project_id: t.project_id, assignee_id: t.assignee_id }))
   });
-  const system = '你是科研课题组工作台的助手。只返回 JSON，不要 Markdown。字段必须为 summary:string, progress:[{projectId,title,delta}], taskUpdates:[{taskId,title,from,to}], suggestions:string[], tags:string[]。delta 限制在 -20 到 20，状态只能 todo/doing/done/delayed。AI 只提出建议，不代表已经写入数据库。';
+  const system = [
+    '你是生物医学与科研课题组工作台的智能进度整理与项目归类助手。只返回严格合法的 JSON，不要 Markdown 代码块。',
+    '核心能力——语义提取与跨多项目自动归类：',
+    '1. 成员的日报往往不会直接写出项目全称，而是描述具体实验、设备、耗材、样本或分析步骤（例如提到“PDMS、芯片通道、流速、灌流、微泵、活体组织培养”应语义联想到微流控培养相关项目；提到“空代、MALDI、DVP、德运、激光显微切割、跨模态配准、切片对齐、三组学”应联想到空间多组学相关项目）。请结合每个项目的 title、goal、notes、milestones 和关联 tasks 做深度语义推理。',
+    '2. 一条日报可以同时涉及 0 个、1 个或多个项目：',
+    '   - 涉及多个项目时，在 progress 数组中为每个相关项目各输出一条记录，并给出各自提取的 keywords（2-4个核心关键词）、reason（一句简洁的中文归类理由）、excerpt（对应今日工作片段）、delta（建议进度增量，-20到20整数）和 hours（建议分摊时长，相加约等于总 hours）。',
+    '   - 如果 selectedProjectId 不是 "auto" 且非空，优先归入该指定项目；但若正文明显还包含其他项目的工作，也一并列出。',
+    '   - 如果日报纯属公共行政/日常杂务（如安全培训、报销、大扫除等），与任何项目均无语义关联，则 progress 返回空数组 []，绝不强行凑数。',
+    '3. 返回字段必须严格为：',
+    '   {"summary": string, "progress": [{"projectId": string, "title": string, "keywords": string[], "reason": string, "excerpt": string, "delta": number, "hours": number}], "taskUpdates": [{"taskId": string, "title": string, "from": string, "to": string}], "suggestions": string[], "tags": string[]}',
+    '4. projectId 和 taskId 必须严格来自输入列表中的真实 id，不得编造；状态只能是 todo/doing/done/delayed；summary 用简洁中文概括今日整体进展与归类结果。'
+  ].join('\n');
   try {
     const parsed = parseJsonText(await aiChat(system, prompt));
-    if (parsed && typeof parsed.summary === 'string') return Object.assign(base, parsed, { source: 'ai', model: aiConfig.model });
+    if (parsed && typeof parsed.summary === 'string') {
+      const clean = sanitizeDailyResult(parsed, base, projects, tasks, Number(body.hours || 0));
+      return Object.assign(clean, { source: 'ai', model: aiConfig.model });
+    }
   } catch (err) { base.aiError = err.message; }
   return base;
 }
@@ -551,7 +763,8 @@ async function api(req, res, pathname, method, body, user) {
   if (pathname === '/api/auth/register' && method === 'POST') {
     const input = validateRegistration(body);
     if (input.error) return error(res, 400, input.error, 'invalid_registration');
-    if (db.users.some(u => u.email === input.email)) return error(res, 409, '该邮箱已经注册', 'email_exists');
+    if (db.users.some(u => u.phone && normalizeCNPhone(u.phone) === input.phone)) return error(res, 409, '该手机号已经注册', 'phone_exists');
+    if (input.email && db.users.some(u => u.email && u.email === input.email)) return error(res, 409, '该邮箱已经注册', 'email_exists');
     const workspaceMode = String(body.workspace_mode || body.workspaceMode || '').toLowerCase();
     const isFirstAccount = db.users.length === 0;
     const createGroup = workspaceMode === 'create' || (!workspaceMode && isFirstAccount);
@@ -581,19 +794,28 @@ async function api(req, res, pathname, method, body, user) {
       // Access role comes from the registration path. Academic role is profile text only.
       role: createGroup ? 'pi' : 'member',
       academic_role: input.academicRole || (createGroup ? 'PI / 导师' : '课题组成员'), color: COLORS[db.users.length % COLORS.length],
-      password_hash: hashPassword(input.password), status: 'active', created_at: now()
+      password_hash: hashPassword(input.password), status: 'active', created_at: now(),
+      personal_email: input.email || '', email_notify_enabled: true, welcome_notice_seen_at: null
     };
+    newUser.lab_email = makeLabEmail(input.name, input.phone, newUser.id);
+    newUser.email = newUser.lab_email;
     if (createGroup) workspace.owner_id = newUser.id;
     db.users.push(newUser); addAudit(newUser, 'register', 'user', newUser.id, { workspace_mode: createGroup ? 'create' : 'join', workspace_id: workspace.id });
+    const welcomeItem = addMailItem(newUser, { type: 'welcome', title: '你的课题组邮箱已开通', body: welcomeBody(newUser), from: 'Peifeng Ji Lab' });
+    if (newUser.personal_email) {
+      const r = await sendMail([newUser.personal_email], '你的课题组邮箱已开通 / Your lab email is ready', welcomeBody(newUser), '<p>' + esc(welcomeBody(newUser)) + '</p>');
+      welcomeItem.delivery_status = r.status;
+    }
     const token = createSession(newUser.id); await persist();
-    return json(res, 201, { user: publicUser(newUser), workspace: publicWorkspace(workspace) }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+    return json(res, 201, { user: publicSelf(newUser), workspace: publicWorkspace(workspace) }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
   }
   if (pathname === '/api/auth/login' && method === 'POST') {
-    const mail = email(body.email), password = String(body.password || '');
-    const found = db.users.find(u => u.email === mail);
-    if (!found || found.status === 'disabled' || !verifyPassword(password, found.password_hash)) return error(res, 401, '邮箱或密码不正确', 'invalid_credentials');
+    const rawAccount = safeText(body.account || body.phone || body.email, 120).replace(/\s+/g, '');
+    const mail = email(rawAccount), phoneNorm = normalizeCNPhone(rawAccount), password = String(body.password || '');
+    const found = db.users.find(u => (phoneNorm && u.phone && normalizeCNPhone(u.phone) === phoneNorm) || (mail && ((u.email && u.email === mail) || (u.lab_email && u.lab_email === mail) || (u.personal_email && u.personal_email === mail))));
+    if (!found || found.status === 'disabled' || !verifyPassword(password, found.password_hash)) return error(res, 401, '手机号/邮箱或密码不正确', 'invalid_credentials');
     const token = createSession(found.id); addAudit(found, 'login', 'user', found.id, {}); await persist();
-    return json(res, 200, { user: publicUser(found), workspace: publicWorkspace(activeWorkspace(found)) }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+    return json(res, 200, { user: publicSelf(found), workspace: publicWorkspace(activeWorkspace(found)) }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
   }
   if (pathname === '/api/auth/logout' && method === 'POST') {
     const token = cookieToken(req); if (token) delete db.sessions[token]; if (user) addAudit(user, 'logout', 'user', user.id, {}); await persist();
@@ -601,9 +823,64 @@ async function api(req, res, pathname, method, body, user) {
   }
   if (pathname === '/api/auth/me' && method === 'GET') {
     if (!user) return error(res, 401, '未登录', 'unauthorized');
-    return json(res, 200, { user: publicUser(user), workspace: publicWorkspace(activeWorkspace(user)) });
+    return json(res, 200, { user: publicSelf(user), workspace: publicWorkspace(activeWorkspace(user)) });
+  }
+  if (pathname === '/api/mail/inbound' && method === 'POST') {
+    const given = String(req.headers['x-inbound-secret'] || '');
+    const a = Buffer.from(given), b = Buffer.from(MAIL_INBOUND_SECRET);
+    if (!MAIL_INBOUND_SECRET || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return error(res, 401, 'invalid secret', 'unauthorized');
+    const toList = (Array.isArray(body.to) ? body.to : String(body.to || '').split(',')).map(x => { const m = String(x).match(/<([^>]+)>/); return email(m ? m[1] : x); }).filter(Boolean);
+    const messageId = safeText(body.messageId || body.message_id, 300);
+    const fromAddr = safeText(body.from, 300), subject = safeText(body.subject, 500) || '(无主题)';
+    const text = safeText(body.text || String(body.html || '').replace(/<[^>]+>/g, ' '), 20000), htmlBody = safeText(body.html, 100000);
+    const echo = /pfj-nudge:(\w+)/.exec(text + ' ' + htmlBody);
+    if (echo && db.mail_items.some(m => m.type === 'nudge' && m.nudge_id === echo[1])) return json(res, 200, { ok: true, stored: 0, duplicate: true });
+    const results = []; let stored = 0, duplicate = false;
+    for (const addr of toList) {
+      const target = db.users.find(u => u.lab_email === addr);
+      if (!target) { results.push({ to: addr, matched: false }); continue; }
+      if (messageId && db.mail_items.some(m => m.user_id === target.id && m.message_id === messageId)) { duplicate = true; continue; }
+      const item = addMailItem(target, { type: 'inbound', title: subject, body: text, html: htmlBody, from: fromAddr, message_id: messageId, received_at: safeText(body.date, 60) || now() });
+      stored++;
+      if (target.personal_email && target.email_notify_enabled !== false && !/noreply@pfjilab\.org/i.test(fromAddr)) {
+        const r = await sendMail([target.personal_email], 'Fwd: ' + subject, '来自 ' + fromAddr + '\n\n' + text, '<p>来自 ' + esc(fromAddr) + '</p>' + (htmlBody || '<pre>' + esc(text) + '</pre>'));
+        item.delivery_status = r.status;
+      }
+    }
+    await persist();
+    return json(res, 200, { ok: true, stored, duplicate, results });
   }
   if (!user) return error(res, 401, '请先登录', 'unauthorized');
+  if (pathname === '/api/notifications' && method === 'GET') {
+    const items = db.mail_items.filter(m => m.user_id === user.id).slice(0, 200).map(({ html, user_id, workspace_id, ...rest }) => rest);
+    return json(res, 200, { unreadCount: db.mail_items.filter(m => m.user_id === user.id && !m.read_at).length, labEmail: user.lab_email || '', personalEmail: user.personal_email || '', emailNotifyEnabled: user.email_notify_enabled !== false, welcomeNoticePending: !user.welcome_notice_seen_at, items });
+  }
+  if (pathname === '/api/notifications/read-all' && method === 'POST') {
+    const t = now(); db.mail_items.forEach(m => { if (m.user_id === user.id && !m.read_at) m.read_at = t; });
+    await persist(); return json(res, 200, { ok: true, unreadCount: 0 });
+  }
+  if (parts[0] === 'api' && parts[1] === 'notifications' && parts[3] === 'read' && method === 'POST' && parts.length === 4) {
+    const m = db.mail_items.find(x => x.id === parts[2] && x.user_id === user.id);
+    if (!m) return error(res, 404, '通知不存在', 'not_found');
+    if (!m.read_at) m.read_at = now();
+    await persist(); return json(res, 200, { ok: true, unreadCount: db.mail_items.filter(x => x.user_id === user.id && !x.read_at).length });
+  }
+  const setPersonal = (value) => {
+    const v = email(value);
+    if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return '请输入有效邮箱';
+    if (v && v.endsWith('@' + LAB_DOMAIN)) return '请填写课题组邮箱以外的个人邮箱';
+    user.personal_email = v; return '';
+  };
+  if (pathname === '/api/me/welcome-ack' && method === 'POST') {
+    if (body.personalEmail !== undefined) { const e = setPersonal(body.personalEmail); if (e) return error(res, 400, e, 'invalid_email'); }
+    user.welcome_notice_seen_at = now(); await persist();
+    return json(res, 200, { ok: true, user: publicSelf(user) });
+  }
+  if (pathname === '/api/me/mail-settings' && method === 'PATCH') {
+    if (body.personalEmail !== undefined) { const e = setPersonal(body.personalEmail); if (e) return error(res, 400, e, 'invalid_email'); }
+    if (body.emailNotifyEnabled !== undefined) user.email_notify_enabled = bool(body.emailNotifyEnabled);
+    await persist(); return json(res, 200, { ok: true, user: publicSelf(user) });
+  }
 
   if (parts[1] === 'experiments' && parts[2] && parts[3] === 'attachments') {
     const workspaceId = activeWorkspace(user).id;
@@ -681,10 +958,10 @@ async function api(req, res, pathname, method, body, user) {
   if (pathname === '/api/bootstrap' && method === 'GET') {
     const workspace = activeWorkspace(user);
     const data = {};
-    data.members = db.users.filter(u => u.workspace_id === workspace.id).map(publicUser);
+    data.members = db.users.filter(u => u.workspace_id === workspace.id).map(publicMember);
     for (const c of ['projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews', 'daily_logs', 'weekly_reports', 'protocols', 'nudges']) data[c] = workspaceRows(c, user).filter(row => canReadRow(user, c, row)).map(row => publicRow(c, row));
     data.logs = data.daily_logs;
-    return json(res, 200, { currentUser: publicUser(user), workspace: publicWorkspace(workspace), data, settings: { ai: publicAIConfig() }, permissions: { isPI: roleIsPI(user) } });
+    return json(res, 200, { currentUser: publicSelf(user), workspace: publicWorkspace(workspace), data, settings: { ai: publicAIConfig() }, permissions: { isPI: roleIsPI(user) } });
   }
   if (pathname === '/api/members' && method === 'GET') return json(res, 200, { members: db.users.filter(u => u.workspace_id === activeWorkspace(user).id).map(publicUser) });
   if (parts[0] === 'api' && parts[1] === 'members' && parts[2] && method === 'PATCH') {
@@ -726,7 +1003,12 @@ async function api(req, res, pathname, method, body, user) {
       const project = db.projects.find(p => p.id === progress.projectId && p.workspace_id === activeWorkspace(user).id);
       if (project && canWriteRow(user, 'projects', project)) project.progress = Math.max(0, Math.min(100, Number(project.progress || 0) + Number(progress.delta || 0)));
     }
-    const log = Object.assign(cleanItem('daily_logs', { date: payload.date, project_id: payload.projectId, content: payload.content, hours: payload.hours, summary: result, applied: true }, user), { id: id('log'), workspace_id: activeWorkspace(user).id, created_at: now(), idempotency_key: idem });
+    const wsId = activeWorkspace(user).id;
+    const validProgIds = Array.from(new Set((Array.isArray(result.progress) ? result.progress : []).map(p => safeText(p && p.projectId, 100)).filter(pid => pid && db.projects.some(pr => pr.id === pid && pr.workspace_id === wsId))));
+    const fallbackPid = payload.projectId && payload.projectId !== 'auto' && db.projects.some(pr => pr.id === payload.projectId && pr.workspace_id === wsId) ? payload.projectId : '';
+    const finalProjectIds = validProgIds.length ? validProgIds : (fallbackPid ? [fallbackPid] : []);
+    const primaryProjectId = finalProjectIds[0] || '';
+    const log = Object.assign(cleanItem('daily_logs', { date: payload.date, project_id: primaryProjectId, project_ids: finalProjectIds, content: payload.content, hours: payload.hours, summary: result, applied: true }, user), { id: id('log'), workspace_id: wsId, created_at: now(), idempotency_key: idem });
     db.daily_logs.unshift(log); addAudit(user, 'apply_ai_daily', 'daily_log', log.id, { taskUpdates: result.taskUpdates || [], progress: result.progress || [] }); await persist();
     return json(res, 201, { ok: true, log: clone(log) });
   }
@@ -735,6 +1017,7 @@ async function api(req, res, pathname, method, body, user) {
   if (pathname === '/api/settings/ai' && method === 'PATCH') {
     if (!roleIsPI(user)) return error(res, 403, '只有 PI 可以修改 AI 设置', 'forbidden');
     for (const key of ['provider', 'baseUrl', 'model', 'chatPath']) if (body[key] !== undefined) db.settings.ai[key] = safeText(body[key], 300);
+    if (body.reasoningEffort !== undefined) db.settings.ai.reasoningEffort = ['low', 'medium', 'high', 'xhigh'].includes(body.reasoningEffort) ? body.reasoningEffort : '';
     addAudit(user, 'update', 'settings', 'ai', { fields: Object.keys(body).filter(k => k !== 'apiKey') }); await persist(); return json(res, 200, { ai: publicAIConfig() });
   }
   if (pathname === '/api/billing/plans' && method === 'GET') return json(res, 200, { plans: plans() });
@@ -793,7 +1076,16 @@ async function api(req, res, pathname, method, body, user) {
       if (item.project_id && !db.projects.some(row => row.id === item.project_id && row.workspace_id === item.workspace_id)) return error(res, 400, '关联项目不存在', 'invalid_reference');
       item.status = 'open';
       item.channels = Array.from(new Set(['in_app'].concat(item.channels || [])));
-      item.delivery = { in_app: 'queued', email: item.channels.includes('email') ? 'not_configured' : 'off', sms: item.channels.includes('sms') ? 'not_configured' : 'off' };
+      item.delivery = { in_app: 'queued', email: 'off', sms: item.channels.includes('sms') ? 'not_configured' : 'off' };
+      const subject = '[催办] ' + (user.name || '') + ' 提醒你：' + item.message.slice(0, 40);
+      const lines = [user.name + ' 在课题组工作台向你发送了催办：', '', item.message, item.due_date ? '截止日期：' + item.due_date : '', '优先级：' + (item.priority || '中'), '', '请登录 https://work.pfjilab.org 查看。', 'pfj-nudge:' + item.id].filter((x, i) => x !== '' || i < 3);
+      const mailItem = addMailItem(recipient, { type: 'nudge', title: subject, body: item.message, from: user.name, nudge_id: item.id, due_date: item.due_date || '', priority: item.priority || '中' });
+      if (recipient.email_notify_enabled !== false) {
+        const r = await sendMail([recipient.lab_email, recipient.personal_email], subject, lines.join('\n'),
+          '<p><b>' + esc(user.name) + '</b> 在课题组工作台向你发送了催办：</p><blockquote>' + esc(item.message) + '</blockquote><p>' + (item.due_date ? '截止日期：' + esc(item.due_date) + '<br>' : '') + '优先级：' + esc(item.priority || '中') + '</p><p><a href="https://work.pfjilab.org">打开工作台</a></p><p style="color:#fff;font-size:1px">pfj-nudge:' + item.id + '</p>');
+        item.delivery.email = r.status; mailItem.delivery_status = r.status; if (r.error) item.delivery.email_error = r.error;
+        if (!item.channels.includes('email')) item.channels.push('email');
+      }
     }
     db[collection].unshift(item); addAudit(user, 'create', collection, item.id, {}); await persist(); return json(res, 201, { item: publicRow(collection, item) });
   }

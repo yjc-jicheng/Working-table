@@ -244,6 +244,7 @@
       { id: 'reviews', label: '可视化复盘', icon: 'pie' }
     ] },
     { group: '协作', items: [
+      { id: 'mailbox', label: '通知与邮箱', icon: 'inbox' },
       { id: 'nudges', label: '互相催办', icon: 'bell' },
       { id: 'protocols', label: '课题组 Protocol', icon: 'file' }
     ] },
@@ -258,7 +259,7 @@
     experiments: ['研究管理', '实验记录'],
     papers: ['研究管理', '文献管理'], calendar: ['研究管理', '科研日历'],
     analyses: ['数据与复盘', '数据分析'], reviews: ['数据与复盘', '可视化复盘'],
-    nudges: ['协作', '互相催办'], protocols: ['协作', '课题组 Protocol'],
+    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '课题组 Protocol'],
     members: ['课题组', '成员与权限'], settings: ['课题组', '设置']
   };
   function viewFromHash() {
@@ -297,6 +298,7 @@
     if (id === 'experiments') return S.list('experiments').length;
     if (id === 'calendar') return S.list('events').filter(function (e) { return diffDays(e.date) >= 0 && diffDays(e.date) <= 7; }).length;
     if (id === 'daily') return S.list('logs').filter(function (l) { return l.date === today(); }).length;
+    if (id === 'mailbox') return mail.unread;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').filter(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }).length; }
     return null;
   }
@@ -345,6 +347,8 @@
     document.getElementById('theme-toggle').innerHTML = icon(Theme.isDark() ? 'sun' : 'moon', 18);
     const timerIcon = document.querySelector('#timer-btn .tm-icon');
     if (timerIcon) timerIcon.innerHTML = icon('timer', 18);
+    const mb = document.querySelector('#mail-btn .mb-icon'); if (mb) mb.innerHTML = icon('bell', 18);
+    updateBell();
     if (/Mac|iPhone|iPad/.test(navigator.platform || '')) document.getElementById('search-kbd').textContent = '⌘ K';
   }
   function sectionHead(title, note, actionHtml) {
@@ -377,7 +381,12 @@
     const m = member(l.author_id);
     return '<div class="timeline-item" data-row-id="' + esc(l.id) + '">' + avatar(m, 30) + '<div class="tl-main">' +
       '<div class="tl-head"><span class="strong">' + esc(m.name) + '</span><span class="small muted">' + fmt(l.date) + '</span>' +
-      '<span class="badge b-blue">' + esc(projectTitle(l.project_id)) + '</span>' + (l.hours ? '<span class="small muted">' + l.hours + ' 小时</span>' : '') +
+      (function () {
+        const pids = arr(l.project_ids).length ? arr(l.project_ids) : (l.project_id ? [l.project_id] : []);
+        return pids.length
+          ? pids.map(function (pid) { return '<span class="badge b-blue">' + esc(projectTitle(pid)) + '</span>'; }).join('')
+          : '<span class="badge b-gray">未关联项目</span>';
+      })() + (l.hours ? '<span class="small muted">' + l.hours + ' 小时</span>' : '') +
       (withActions ? (l.applied ? '<span class="badge b-green">已回写</span>' : '<span class="badge b-gray">仅记录</span>') : '') +
       (withActions && canEdit('logs', l) ? '<span class="tl-actions">' + iconBtn('trash', '删除这条上报', 'data-action="del" data-collection="logs" data-id="' + esc(l.id) + '"', 'danger') + '</span>' : '') + '</div>' +
       '<div class="tl-body">' + esc(l.content) + '</div>' +
@@ -483,15 +492,17 @@
       '<div class="form-grid">' +
       '<label class="field"><span>日期</span><input type="date" id="rf-date" max="' + today() + '" value="' + esc(f.date || today()) + '"></label>' +
       '<label class="field"><span>投入时长（小时）</span><input type="number" id="rf-hours" min="0" max="24" step="0.5" value="' + esc(f.hours == null ? 6 : f.hours) + '"></label>' +
-      '<label class="field full"><span>关联项目</span><select id="rf-project">' + projects.map(function (p) {
+      '<label class="field full"><span>关联项目</span><select id="rf-project">' +
+      (aiReady ? '<option value="auto" ' + (f.projectId === undefined || f.projectId === 'auto' ? 'selected' : '') + '>✨ AI 自动识别归类（推荐 · 支持一句话关联多个项目）</option>' : '') +
+      projects.map(function (p) {
         return '<option value="' + esc(p.id) + '" ' + (f.projectId === p.id ? 'selected' : '') + '>' + esc(p.title) + '</option>';
-      }).join('') + '<option value="" ' + (f.projectId === '' || !projects.length ? 'selected' : '') + '>未关联项目</option></select></label>' +
-      '<label class="field full"><span>今天做了什么</span><textarea id="rf-content" rows="5" placeholder="例如：完成消息传递层的边特征改造，跑了三组超参，验证集 MAE 从 0.142 降到 0.128，整理了消融实验表格。">' + esc(f.content || '') + '</textarea>' +
-      '<small class="field-hint">写清完成内容、结果和遇到的问题，摘要会更准确。</small></label>' +
+      }).join('') + '<option value="" ' + (f.projectId === '' || (!aiReady && !projects.length) ? 'selected' : '') + '>未关联项目</option></select></label>' +
+      '<label class="field full"><span>今天做了什么</span><textarea id="rf-content" rows="5" placeholder="直接自然描述今天的工作即可，无需写全项目名。例如：上午调了 PDMS 芯片通道流速和灌流稳定性，下午跑了空代和 DVP 的切片配准测试。">' + esc(f.content || '') + '</textarea>' +
+      '<small class="field-hint">选择「AI 自动识别归类」时，AI 会提取关键词与科研语义，自动匹配并拆分归导到 0 个、1 个或多个对应项目，确认后生效。</small></label>' +
       '</div>' +
       '<div class="form-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="insert-template">插入上报模板</button><span class="grow"></span>' +
       '<button type="button" class="btn" data-action="save-log" ' + (busy ? 'disabled' : '') + '>' + (state.savingLog ? '保存中…' : '直接保存') + '</button>' +
-      '<button type="button" class="btn btn-primary" data-action="generate-ai" ' + (busy || !aiReady ? 'disabled' : '') + '>' + icon('spark', 15) + (state.aiLoading ? '正在生成…' : (!aiReady ? 'AI 尚未配置' : '生成进度摘要')) + '</button>' +
+      '<button type="button" class="btn btn-primary" data-action="generate-ai" ' + (busy || !aiReady ? 'disabled' : '') + '>' + icon('spark', 15) + (state.aiLoading ? 'AI 正在归类整理…' : (!aiReady ? 'AI 尚未配置' : 'AI 归类并生成摘要')) + '</button>' +
       '</div>' +
       (state.aiDraft ? aiResultHtml(state.aiDraft.res) : '') +
       '</div>';
@@ -542,10 +553,28 @@
     return '<div class="ai-result"><div class="ai-result-head"><div class="arh-title">' + icon('spark', 15) + '整理结果</div><span class="small muted">' + source + '</span></div>' +
       '<div class="ai-result-body"><div class="ai-summary">' + esc(r.summary) + '</div>' +
       '<div class="grid g2">' +
-      '<div class="ai-section"><h4>项目进度建议</h4>' + (arr(r.progress).length ? arr(r.progress).map(function (p) {
+      '<div class="ai-section"><h4>AI 自动归类项目 &amp; 进度建议' + (arr(r.progress).length ? ' <span class="badge b-blue">' + arr(r.progress).length + ' 个项目</span>' : '') + '</h4>' +
+      (arr(r.progress).length ? arr(r.progress).map(function (p) {
         const delta = Number(p.delta) || 0;
-        return '<div class="ai-chip"><span class="strong ' + (delta < 0 ? 'text-red' : 'text-green') + '">' + (delta >= 0 ? '+' : '') + delta + '%</span>' + esc(p.title) + (locked('projects', p.projectId) ? lockNote : '') + '</div>';
-      }).join('') : '<div class="small muted">无</div>') + '</div>' +
+        const kws = arr(p.keywords).map(function (k) { return '<span class="ai-kw">' + esc(k) + '</span>'; }).join('');
+        return '<div class="ai-proj-card">' +
+          '<div class="ai-proj-head"><span class="strong ' + (delta < 0 ? 'text-red' : 'text-green') + '">' + (delta >= 0 ? '+' : '') + delta + '%</span>' +
+          '<span class="strong">' + esc(p.title) + '</span>' +
+          (p.hours ? '<span class="small muted">约 ' + esc(p.hours) + 'h</span>' : '') +
+          (locked('projects', p.projectId) ? lockNote : '') +
+          '<button type="button" class="ai-proj-del" data-action="ai-remove-project" data-id="' + esc(p.projectId) + '" title="移除该项目归类" aria-label="移除该项目归类">×</button></div>' +
+          (kws ? '<div class="ai-kw-row">' + kws + '</div>' : '') +
+          (p.reason ? '<div class="ai-proj-reason">' + esc(p.reason) + '</div>' : '') +
+          '</div>';
+      }).join('') : '<div class="small muted">未匹配到特定项目（将记为课题组通用日常，也可在下方手动补充）</div>') +
+      (function () {
+        const chosen = new Set(arr(r.progress).map(function (x) { return x.projectId; }));
+        const rest = S.list('projects').filter(function (pr) { return !chosen.has(pr.id); });
+        if (!rest.length) return '';
+        return '<div class="ai-proj-add"><select id="ai-add-project-sel">' + rest.map(function (pr) {
+          return '<option value="' + esc(pr.id) + '">' + esc(pr.title) + '</option>';
+        }).join('') + '</select><button type="button" class="btn btn-sm" data-action="ai-add-project">+ 补充归类</button></div>';
+      })() + '</div>' +
       '<div class="ai-section"><h4>任务状态整理</h4>' + (arr(r.taskUpdates).length ? arr(r.taskUpdates).map(function (u) {
         return '<div class="ai-chip">' + esc(String(u.title || '').slice(0, 18)) + ' · ' + statusText(u.from) + ' → <span class="strong">' + statusText(u.to) + '</span>' + (locked('tasks', u.taskId) ? lockNote : '') + '</div>';
       }).join('') : '<div class="small muted">本次无需调整任务状态</div>') + '</div>' +
@@ -904,7 +933,7 @@
         }
         return '<div class="card member-card ' + (disabled ? 'is-disabled' : '') + '"><div class="flex member-head">' + avatar(m, 44) +
           '<div class="lr-main"><div class="strong">' + esc(m.name) + (self ? '<span class="badge b-blue">我</span>' : '') + (m.role === 'pi' ? '<span class="badge b-purple">PI</span>' : '') + (disabled ? '<span class="badge b-gray">已停用</span>' : '') + '</div>' +
-          '<div class="small muted">' + esc([m.academic_role || (m.role === 'pi' || m.role === 'member' ? '' : m.role), m.email].filter(Boolean).join(' · ')) + '</div></div>' + action + '</div>' +
+          '<div class="small muted">' + esc([m.academic_role || (m.role === 'pi' || m.role === 'member' ? '' : m.role), (m.phone || m.email)].filter(Boolean).join(' · ')) + '</div></div>' + action + '</div>' +
           '<div class="member-stats">' +
           '<div><div class="stat-num">' + own + '</div><div class="small muted">负责项目</div></div>' +
           '<div><div class="stat-num">' + doing + '</div><div class="small muted">进行中任务</div></div>' +
@@ -922,8 +951,247 @@
     return '<span class="badge ' + tone + '">' + nudgeStatusText(status) + '</span>';
   }
   function nudgeChannels(channels) {
-    return arr(channels).map(function (channel) { return { in_app: '电脑通知', email: '邮件待配置', sms: '短信待配置' }[channel] || channel; }).join(' · ');
+    return arr(channels).map(function (channel) { return { in_app: '工作台通知', email: '域名邮箱直达', sms: '短信通知' }[channel] || channel; }).join(' · ');
   }
+  /* ---------- 通知与实验室邮箱 ---------- */
+  const mail = { items: [], unread: 0, labEmail: '', personalEmail: '', notify: true, pending: false, loaded: false, filter: 'all', selected: null, welcomeShown: false };
+  const DELIVERY = { sent: ['b-green', '✓ 邮件已发送'], queued: ['b-amber', '邮件发送中'], error: ['b-red', '邮件发送失败'] };
+  function deliveryBadge(st) {
+    const d = DELIVERY[st]; return d ? '<span class="badge ' + d[0] + '">' + d[1] + '</span>' : '';
+  }
+  function nudgeMailBadge(n) {
+    const it = mail.items.filter(function (x) { return x.nudge_id === n.id && x.delivery_status; })[0];
+    const st = (it && it.delivery_status) || n.email_status || n.delivery_status;
+    return deliveryBadge(st) || '<span class="badge b-gray">域名邮箱通知</span>';
+  }
+  function mailCheckSvg(size) {
+    const sz = size || 22;
+    return '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7.5"/><path d="m3 7 9 6 9-6"/><path d="m16 19 2 2 4-4"/></svg>';
+  }
+  function senderInitial(from) {
+    const raw = String(from || '').trim().replace(/^\[[^\]]*\]\s*/, '');
+    const m = raw.match(/[\u4e00-\u9fa5A-Za-z0-9]/);
+    return m ? m[0].toUpperCase() : 'P';
+  }
+  function fmtTime(t) {
+    if (!t) return '';
+    const d = new Date(t); if (isNaN(d)) return String(t);
+    const z = function (x) { return (x < 10 ? '0' : '') + x; };
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + z(d.getHours()) + ':' + z(d.getMinutes());
+  }
+  function applyMail(out) {
+    if (!out) return;
+    mail.items = Array.isArray(out.items) ? out.items : mail.items;
+    mail.unread = Number(out.unreadCount) || 0;
+    mail.labEmail = out.labEmail || mail.labEmail; mail.personalEmail = out.personalEmail || '';
+    mail.notify = out.emailNotifyEnabled !== false; mail.pending = Boolean(out.welcomeNoticePending); mail.loaded = true;
+  }
+  function updateBell() {
+    const b = document.getElementById('mail-btn'); if (!b) return;
+    const dot = b.querySelector('.mb-badge'); if (dot) { dot.textContent = mail.unread > 99 ? '99+' : String(mail.unread); dot.hidden = !mail.unread; }
+    b.setAttribute('aria-label', mail.unread ? '通知与邮箱（' + mail.unread + ' 条未读）' : '通知与邮箱');
+  }
+  function loadMail(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) return Promise.resolve();
+    return S.request('/api/notifications').then(function (out) {
+      const before = mail.unread + ':' + mail.items.length;
+      applyMail(out); updateBell();
+      if (state.view === 'mailbox' && !document.querySelector('#view input:focus') && before !== mail.unread + ':' + mail.items.length) render(); else if (!quiet || state.view !== 'mailbox') renderNav();
+      maybeWelcome();
+    }).catch(function () { /* 通知接口暂不可用时保持静默 */ });
+  }
+  function maybeWelcome() {
+    if (mail.pending && !mail.welcomeShown && !modalOpen()) { mail.welcomeShown = true; openWelcome(); }
+  }
+  function openWelcome() {
+    const em = mail.labEmail || (AuthAdapter.current() || {}).lab_email || '';
+    showModal(
+      '<div class="wm-hero">' +
+        '<button type="button" class="wm-close" data-action="close-modal" title="关闭" aria-label="关闭">' + icon('close', 15) + '</button>' +
+        '<div class="wm-hero-row">' +
+          '<div class="wm-squircle">' + mailCheckSvg(22) + '</div>' +
+          '<div class="wm-headings">' +
+            '<span class="wm-eyebrow"><span class="wm-live-dot"></span>PEIFENG JI LAB · 域名邮箱已激活</span>' +
+            '<h3 class="wm-title">实验室专属域名邮箱已开通</h3>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="wm-body">' +
+        '<div class="wm-cred">' +
+          '<div class="wm-cred-top"><span class="wm-cred-label">您的实验室邮箱</span><span class="wm-pill-active"><span class="wm-live-dot"></span>已激活</span></div>' +
+          '<div class="wm-cred-main">' +
+            '<code class="wm-email-code">' + esc(em) + '</code>' +
+            '<button type="button" class="btn btn-sm wm-copy-btn" data-action="copy-mail" data-text="' + esc(em) + '">' + icon('copy', 13) + '<span>复制</span></button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="wm-features">' +
+          '<div class="wm-feat"><span class="wm-feat-icon">' + icon('bell', 15) + '</span><div class="wm-feat-text"><strong>催办直达邮件</strong>任务催办与截止提醒会自动发信通知</div></div>' +
+          '<div class="wm-feat"><span class="wm-feat-icon">' + icon('inbox', 15) + '</span><div class="wm-feat-text"><strong>支持外部收信</strong>发往该邮箱的外部邮件将直接收入工作台收件箱</div></div>' +
+        '</div>' +
+        '<div class="wm-fwd">' +
+          '<div class="wm-fwd-head"><label for="welcome-personal" class="wm-fwd-title">同步转发到个人常用邮箱</label><span class="wm-fwd-opt">可选</span></div>' +
+          '<input type="email" id="welcome-personal" class="wm-fwd-input" placeholder="输入 PKU / QQ / Gmail 等常用邮箱，催办邮件同步抄送" value="' + esc(mail.personalEmail) + '" autocomplete="email">' +
+          '<div class="wm-fwd-caption">随时可在左侧导航「通知与邮箱」中绑定或修改转发地址。</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="wm-foot">' +
+        '<button type="button" class="btn wm-foot-btn" data-action="welcome-go">前往通知与邮箱</button>' +
+        '<button type="button" class="btn btn-primary wm-foot-btn" data-action="welcome-ack">我知道了，进入工作台</button>' +
+      '</div>',
+      { cls: 'modal-welcome', focusSelector: '[data-action="welcome-ack"]' }
+    );
+  }
+  function ackWelcome(goMail) {
+    const pe = val('welcome-personal').trim();
+    const body = pe ? { personalEmail: pe } : {};
+    S.request('/api/me/welcome-ack', { method: 'POST', body: body }).then(function () {
+      mail.pending = false; if (pe) mail.personalEmail = pe;
+      closeModal(); toast('已确认，欢迎进入课题组工作台', 'success');
+      if (goMail) setView('mailbox'); else render();
+    }).catch(function (err) { toast('保存失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+  }
+  function mailFiltered() {
+    return mail.items.filter(function (x) {
+      if (mail.filter === 'unread') return !x.read_at;
+      if (mail.filter === 'nudge') return x.type === 'nudge';
+      if (mail.filter === 'mail') return x.type === 'inbound' || x.type === 'welcome';
+      return true;
+    });
+  }
+  const MAIL_TYPE = { nudge: ['b-amber', '催办提醒'], welcome: ['b-blue', '系统通知'], inbound: ['b-green', '实验室邮件'] };
+  function viewMailbox() {
+    const me = AuthAdapter.current() || {};
+    const em = mail.labEmail || me.lab_email || '';
+    const list = mailFiltered();
+    const sel = list.filter(function (x) { return x.id === mail.selected; })[0] || null;
+    const pill = function (v, label) {
+      const badgeHtml = v === 'unread' && mail.unread ? '<span class="mail-chip-badge">' + mail.unread + '</span>' : '';
+      return '<button type="button" class="chip ' + (mail.filter === v ? 'active' : '') + '" aria-pressed="' + (mail.filter === v) + '" data-action="mail-filter" data-value="' + v + '">' + label + badgeHtml + '</button>';
+    };
+    let html = '<div class="card mail-id-bar">' +
+      '<div class="mib-left">' +
+        '<div class="mib-squircle">' + mailCheckSvg(20) + '</div>' +
+        '<div class="mib-main">' +
+          '<div class="mib-eyebrow-row"><span class="mib-caption">实验室专属域名邮箱</span>' + (em ? '<span class="wm-pill-active"><span class="wm-live-dot"></span>已激活</span>' : '') + '</div>' +
+          '<div class="mib-controls-row">' +
+            '<code class="mib-email">' + (em ? esc(em) : '尚未开通') + '</code>' +
+            (em ? '<button type="button" class="btn btn-sm wm-copy-btn" data-action="copy-mail" data-text="' + esc(em) + '">' + icon('copy', 13) + '<span>复制</span></button>' : '') +
+            '<span class="mib-divider" aria-hidden="true"></span>' +
+            '<label class="switch mib-inline-switch"><input type="checkbox" data-action="mail-notify" ' + (mail.notify ? 'checked' : '') + '><span class="sw-track"></span><span class="mib-sw-label">邮件通知</span></label>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="mib-right">' +
+        '<label for="mail-personal" class="mib-caption">同步转发至个人常用邮箱</label>' +
+        '<div class="mib-fwd-box">' +
+          '<input type="email" id="mail-personal" class="mib-fwd-input" placeholder="QQ / PKU / Gmail 常用邮箱" value="' + esc(mail.personalEmail) + '">' +
+          '<button type="button" class="btn btn-primary mib-save-btn" data-action="mail-save">保存</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+    html += '<div class="mail-toolbar">' +
+      '<div class="chips mail-filters">' + pill('all', '全部') + pill('unread', '未读') + pill('nudge', '催办提醒') + pill('mail', '实验室邮件') + '</div>' +
+      '<button type="button" class="btn btn-sm mail-readall" data-action="mail-readall" ' + (mail.unread ? '' : 'disabled') + '>' + icon('ok', 14) + '全部标为已读</button>' +
+    '</div>';
+
+    if (!mail.loaded) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载收件箱…</div></div>';
+
+    html += '<div class="mail-layout">' +
+      '<div class="mail-list-panel">' +
+        '<div class="ml-header"><span>收件箱</span><span>' + (mail.unread ? mail.unread + ' 封未读 · 共 ' + list.length + ' 封' : '共 ' + list.length + ' 封') + '</span></div>' +
+        (list.length ? '<div class="mail-list">' + list.map(function (x) {
+          const t = MAIL_TYPE[x.type] || ['b-gray', '通知'];
+          const unread = !x.read_at;
+          const active = x.id === mail.selected;
+          const snippet = String(x.body || '').replace(/\s+/g, ' ').trim();
+          return '<button type="button" class="mail-item' + (unread ? ' unread' : '') + (active ? ' active' : '') + '" data-action="mail-open" data-id="' + esc(x.id) + '">' +
+            '<div class="mi-head">' +
+              (unread ? '<span class="mi-unread-dot" aria-label="未读"></span>' : '') +
+              '<span class="mi-sender">' + esc(x.from || 'Peifeng Ji Lab') + '</span>' +
+              '<span class="mi-time">' + esc(fmtTime(x.created_at)) + '</span>' +
+            '</div>' +
+            '<div class="mi-subject">' + esc(x.title || '(无主题)') + '</div>' +
+            '<div class="mi-snippet">' + esc(snippet || '无正文预览') + '</div>' +
+            '<div class="mi-tags"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(x.delivery_status) + '</div>' +
+          '</button>';
+        }).join('') + '</div>' : '<div class="ml-empty">' + empty('当前筛选下暂无通知或邮件', 'inbox') + '</div>') +
+      '</div>';
+
+    html += '<div class="mail-reader-panel">' + (sel ? (function () {
+      const t = MAIL_TYPE[sel.type] || ['b-gray', '通知'];
+      const fromName = sel.from || 'Peifeng Ji Lab';
+      return '<div class="mr-top"><div class="badge-row"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(sel.delivery_status) + '</div><span class="mr-time">' + esc(fmtTime(sel.created_at)) + '</span></div>' +
+        '<h2 class="mr-subject">' + esc(sel.title || '(无主题)') + '</h2>' +
+        '<div class="mr-meta-box">' +
+          '<span class="mr-avatar" aria-hidden="true">' + esc(senderInitial(fromName)) + '</span>' +
+          '<div class="mr-meta-text">' +
+            '<div class="mr-from"><strong>' + esc(fromName) + '</strong></div>' +
+            '<div class="mr-to">收件至 <code>' + esc(em || '工作台收件箱') + '</code>' + (mail.personalEmail && sel.delivery_status === 'sent' ? ' · 同步转发 <code>' + esc(mail.personalEmail) + '</code>' : '') + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
+        ((sel.nudge_id || sel.type === 'nudge') ? '<div class="mr-foot"><button type="button" class="btn btn-primary btn-sm" data-action="nav" data-view="nudges">前往互相催办处理' + icon('arrow', 13) + '</button></div>' : '');
+    })() : '<div class="mr-empty">' +
+      '<div class="mr-empty-icon">' + mailCheckSvg(22) + '</div>' +
+      '<div class="mr-empty-title">选择一封邮件或通知阅读</div>' +
+      '<div class="mr-empty-sub">组内任务催办提醒与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
+    '</div>') + '</div></div>';
+
+    return html;
+  }
+  function mailClick(a, el) {
+    if (a === 'copy-mail') {
+      const text = el.dataset.text || '';
+      const done = function () {
+        const sp = el.querySelector('span');
+        el.classList.add('is-copied');
+        if (sp) sp.textContent = '已复制 ✓';
+        setTimeout(function () { el.classList.remove('is-copied'); if (sp) sp.textContent = '复制'; }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { toast('复制失败，请手动复制', 'error'); });
+      else { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (_) { toast('复制失败，请手动复制', 'error'); } ta.remove(); }
+      return true;
+    }
+    if (a === 'open-mailbox') { setView('mailbox'); return true; }
+    if (a === 'welcome-ack') { ackWelcome(false); return true; }
+    if (a === 'welcome-go') { ackWelcome(true); return true; }
+    if (a === 'mail-filter') { mail.filter = el.dataset.value; render(); return true; }
+    if (a === 'mail-open') {
+      const id = el.dataset.id, it = mail.items.filter(function (x) { return x.id === id; })[0];
+      mail.selected = id;
+      if (it && !it.read_at) {
+        it.read_at = new Date().toISOString(); mail.unread = Math.max(0, mail.unread - 1); updateBell();
+        S.request('/api/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST', body: {} }).catch(function () { it.read_at = null; mail.unread++; updateBell(); render(); });
+      }
+      render();
+      if (window.innerWidth <= 820) {
+        setTimeout(function () { const r = document.querySelector('.mail-reader-panel'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 30);
+      }
+      return true;
+    }
+    if (a === 'mail-readall') {
+      S.request('/api/notifications/read-all', { method: 'POST', body: {} }).then(function () {
+        const now = new Date().toISOString(); mail.items.forEach(function (x) { if (!x.read_at) x.read_at = now; }); mail.unread = 0; updateBell(); render(); toast('已全部标为已读', 'success');
+      }).catch(function (err) { toast('操作失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+      return true;
+    }
+    if (a === 'mail-save') {
+      const nextEmail = val('mail-personal').trim();
+      S.request('/api/me/mail-settings', { method: 'PATCH', body: { personalEmail: nextEmail } }).then(function () {
+        mail.personalEmail = nextEmail; toast(nextEmail ? '个人转发邮箱已保存' : '已清除个人转发邮箱', 'success'); render();
+      }).catch(function (err) { toast('保存失败：' + (err && err.message ? err.message : '请检查邮箱格式'), 'error'); });
+      return true;
+    }
+    if (a === 'mail-notify') {
+      const on = el.checked;
+      S.request('/api/me/mail-settings', { method: 'PATCH', body: { emailNotifyEnabled: on } }).then(function () { mail.notify = on; toast(on ? '邮件通知已开启' : '邮件通知已关闭', 'success'); })
+        .catch(function (err) { el.checked = !on; toast('保存失败：' + (err && err.message ? err.message : '请重试'), 'error'); });
+      return true;
+    }
+    return false;
+  }
+
   function viewNudges() {
     const me = AuthAdapter.current() || {};
     const all = S.list('nudges').slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
@@ -938,12 +1206,13 @@
         '<div class="card-top"><div class="ct-main"><div class="badge-row">' + nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
         '<h3>' + esc(n.message || '未填写内容') + '</h3><div class="small muted">' + (received ? '来自 ' + esc(sender.name) : '发给 ' + esc(recipient.name)) + ' · ' + fmt(n.created_at) + '</div></div>' +
         (canCancel ? iconBtn('trash', '撤回催办', 'data-action="del" data-collection="nudges" data-id="' + esc(n.id) + '"', 'danger') : '') + '</div>' +
-        '<div class="nudge-meta">' + (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
+        '<div class="nudge-meta">' + nudgeMailBadge(n) + (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
         (contact.email || contact.phone ? '<span class="nudge-contact">' + (contact.email ? '<a href="' + esc('mailto:' + contact.email) + '">发邮件</a>' : '') + (contact.phone ? '<a href="' + esc('sms:' + contact.phone) + '">发短信</a><a href="' + esc('tel:' + contact.phone) + '">打电话</a>' : '') + '</span>' : '') + '</div>' +
         (canReceive ? '<div class="form-actions nudge-actions"><button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button></div>' : '') +
         '</article>';
     };
     let html = sectionHead('互相催办', '成员之间可以针对任务或项目发起轻量提醒；电脑通知立即可用，邮件和短信需要配置对应服务商。', addBtn('nudges', '发起催办'));
+    html += '<div class="mail-hint-banner"><span class="mhb-icon">' + mailCheckSvg(17) + '</span><div class="mhb-text"><strong>域名邮箱实时通知已启用</strong><span>发起催办后，系统会自动发信至对方 <code>@pfjilab.org</code> 专属邮箱（并抄送其绑定的个人常用邮箱），同时同步到「通知与邮箱」收件箱。</span></div></div>';
     html += '<div class="grid g2 nudge-columns"><div><div class="subhead"><h3>收到的催办</h3><span class="small muted">' + incoming.filter(function (n) { return n.status === 'open'; }).length + ' 条待处理</span></div>' +
       (incoming.length ? incoming.map(function (n) { return card(n, true); }).join('') : '<div class="card">' + empty('暂时没有收到催办', 'bell') + '</div>') + '</div>';
     html += '<div><div class="subhead"><h3>我发出的催办</h3><span class="small muted">' + outgoing.length + ' 条</span></div>' +
@@ -986,6 +1255,7 @@
         return '<option ' + (cfg.provider === p ? 'selected' : '') + '>' + esc(p) + '</option>';
       }).join('') + '</select></label>' +
       '<label class="field"><span>模型名</span><input type="text" id="ai-model" value="' + esc(cfg.model) + '" ' + (manage ? '' : 'disabled') + '></label>' +
+      '<label class="field"><span>推理强度</span><select id="ai-reasoning" ' + (manage ? '' : 'disabled') + '>' + [['high', '高 (high)'], ['medium', '中 (medium)'], ['low', '低 (low)']].map(function (r) { return '<option value="' + r[0] + '" ' + ((cfg.reasoningEffort || 'high') === r[0] ? 'selected' : '') + '>' + r[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="field full"><span>API 地址</span><input type="text" id="ai-base" placeholder="https://api.example.com/v1" value="' + esc(cfg.baseUrl) + '" ' + (manage ? '' : 'disabled') + '></label>' +
       '<label class="field full"><span>请求路径</span><input type="text" id="ai-chat-path" value="' + esc(cfg.chatPath || '/chat/completions') + '" ' + (manage ? '' : 'disabled') + '><small class="field-hint">OpenAI 兼容接口通常为 /chat/completions</small></label>' +
       '</div>' +
@@ -1181,9 +1451,15 @@
     return c[S.list('members').length % c.length];
   }
   let modalReturnFocus = null;
-  function showModal(inner) {
+  function showModal(inner, opts) {
+    const o = opts || {};
     modalReturnFocus = document.activeElement;
-    document.getElementById('modal-root').innerHTML = '<div class="modal-mask" data-action="mask"><div class="modal" role="dialog" aria-modal="true">' + inner + '</div></div>';
+    document.getElementById('modal-root').innerHTML = '<div class="modal-mask" data-action="mask"><div class="modal' + (o.cls ? ' ' + o.cls : '') + '" role="dialog" aria-modal="true">' + inner + '</div></div>';
+    if (o.focusSelector) {
+      const target = document.querySelector('#modal-root ' + o.focusSelector);
+      if (target) target.focus();
+      return;
+    }
     const first = document.querySelector('#modal-root input:not([type=hidden]), #modal-root textarea, #modal-root select');
     if (first) { first.focus(); if (first.select && first.type === 'text') first.select(); }
   }
@@ -1342,7 +1618,7 @@
     if (!validReport(f) || !me) return;
     state.savingLog = true; render();
     Promise.resolve(S.createAsync('logs', {
-      date: f.date || today(), author_id: me.id, project_id: f.projectId, content: f.content.trim(), hours: Number(f.hours) || 0,
+      date: f.date || today(), author_id: me.id, project_id: f.projectId === 'auto' ? '' : f.projectId, project_ids: f.projectId && f.projectId !== 'auto' ? [f.projectId] : [], content: f.content.trim(), hours: Number(f.hours) || 0,
       summary: null, applied: false, created_at: new Date().toISOString()
     })).then(function () {
       state.savingLog = false; state.aiDraft = null; resetReport(f.projectId);
@@ -1402,8 +1678,10 @@
       const pr = S.find('projects', p.projectId);
       if (pr) S.update('projects', pr.id, { progress: Math.min(100, Math.max(0, Number(pr.progress) + Number(p.delta))) });
     });
+    const pids = arr(d.res.progress).map(function (x) { return x.projectId; }).filter(Boolean);
+    const pid = pids[0] || (d.payload.projectId === 'auto' ? '' : d.payload.projectId);
     S.create('logs', {
-      date: d.payload.date, author_id: d.payload.member.id, project_id: d.payload.projectId,
+      date: d.payload.date, author_id: d.payload.member.id, project_id: pid, project_ids: pids.length ? pids : (pid ? [pid] : []),
       content: d.payload.content, hours: d.payload.hours, summary: d.res, applied: true, created_at: new Date().toISOString()
     });
     state.aiDraft = null;
@@ -1416,7 +1694,7 @@
   const VIEWS = {
     overview: viewOverview, daily: viewDaily, projects: viewProjects, tasks: viewTasks,
     experiments: viewExperiments, papers: viewPapers, calendar: viewCalendar, analyses: viewAnalyses, reviews: viewReviews,
-    nudges: viewNudges, protocols: viewProtocols, members: viewMembers, settings: viewSettings
+    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, members: viewMembers, settings: viewSettings
   };
   function render() {
     const root = document.getElementById('view');
@@ -1523,6 +1801,7 @@
     if (a === 'close-sidebar') { closeSidebar(); return; }
     if (a === 'toggle-theme') { Theme.toggle(); return; }
     if (a === 'set-theme') { Theme.set(el.dataset.value); render(); return; }
+    if (mailClick(a, el)) return;
     if (a === 'nav') { setView(el.dataset.view); return; }
     if (a === 'go-report') { goReport(); return; }
     if (a === 'new') {
@@ -1602,8 +1881,28 @@
     if (a === 'weekly-close') { readReport(); state.weeklyDraft = null; render(); return; }
     if (a === 'apply-ai') { applyAI(); return; }
     if (a === 'discard-ai') { state.aiDraft = null; render(); return; }
+    if (a === 'ai-remove-project') {
+      if (state.aiDraft && state.aiDraft.res && Array.isArray(state.aiDraft.res.progress)) {
+        state.aiDraft.res.progress = state.aiDraft.res.progress.filter(function (p) { return p.projectId !== el.dataset.id; });
+        render();
+      }
+      return;
+    }
+    if (a === 'ai-add-project') {
+      const sel = document.getElementById('ai-add-project-sel');
+      const pid = sel && sel.value;
+      const pr = pid && S.find('projects', pid);
+      if (pr && state.aiDraft && state.aiDraft.res) {
+        if (!Array.isArray(state.aiDraft.res.progress)) state.aiDraft.res.progress = [];
+        if (!state.aiDraft.res.progress.some(function (x) { return x.projectId === pr.id; })) {
+          state.aiDraft.res.progress.push({ projectId: pr.id, title: pr.title, delta: 3, keywords: ['手动补充'], reason: '手动补充关联项目', excerpt: '', hours: null });
+        }
+        render();
+      }
+      return;
+    }
     if (a === 'save-ai-config') {
-      Promise.resolve(S.setAiConfig({ provider: val('ai-provider'), baseUrl: val('ai-base').trim(), chatPath: val('ai-chat-path').trim(), model: val('ai-model').trim() })).then(function () {
+      Promise.resolve(S.setAiConfig({ provider: val('ai-provider'), baseUrl: val('ai-base').trim(), chatPath: val('ai-chat-path').trim(), model: val('ai-model').trim(), reasoningEffort: val('ai-reasoning') || (S.aiConfig().reasoningEffort || 'high') })).then(function () {
         toast('AI 配置已保存', 'success'); render();
       }).catch(function (err) { toast('设置保存失败：' + err.message, 'error'); });
       return;
@@ -1825,6 +2124,7 @@
   renderChrome();
   mountToday();
   render();
+  if (S.isOnline()) { loadMail(); setInterval(function () { if (!document.hidden) loadMail(true); }, 60000); }
   if (window.LabNotifications) window.LabNotifications.check();
   }
   S.init().then(boot).catch(function (err) {

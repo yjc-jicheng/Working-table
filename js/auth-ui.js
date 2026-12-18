@@ -47,10 +47,13 @@
       (error ? '<div class="auth-error" role="alert">' + esc(error) + '</div>' : '') +
       '<form id="auth-form" class="auth-form">' +
       (register ? '<label>姓名<input name="name" required maxlength="80" autocomplete="name" placeholder="你的姓名" value="' + v('name') + '"></label>' : '') +
-      '<label>邮箱<input name="email" type="email" required autocomplete="email" placeholder="name@example.com" value="' + v('email') + '"></label>' +
-      (register ? '<label>手机号（可选）<input name="phone" autocomplete="tel" placeholder="用于通知和找回账号" value="' + v('phone') + '"></label>' : '') +
+      (register
+        ? '<label>手机号<input name="phone" type="tel" required inputmode="numeric" maxlength="11" pattern="1[3-9][0-9]{9}" autocomplete="tel" placeholder="请输入 11 位中国大陆手机号" value="' + v('phone') + '"></label>' +
+          '<label>邮箱（可选）<input name="email" type="email" autocomplete="email" placeholder="可选，用于接收通知" value="' + v('email') + '"></label>' +
+          '<div class="auth-hint lab-mail-hint">注册后将自动创建课题组邮箱：<code>&lt;拼音姓名&gt;<span data-lab-phone>' + esc(values.phone || '手机号') + '</span>@pfjilab.org</code>，催办与提醒会发送到这里。</div>'
+        : '<label>手机号 / 邮箱<input name="email" type="text" required autocomplete="username" placeholder="11 位手机号或邮箱" value="' + v('email') + '"></label>') +
       (register ? '<label>加入方式<select id="workspace-mode" name="workspace_mode"><option value="join" ' + (workspaceMode === 'join' ? 'selected' : '') + '>加入已有课题组</option><option value="create" ' + (workspaceMode === 'create' ? 'selected' : '') + '>创建新课题组（我是 PI）</option></select></label>' : '') +
-      (register && workspaceMode === 'join' ? '<label>课题组邀请码<input name="join_code" required maxlength="40" autocomplete="off" placeholder="向 PI 获取 10 位邀请码" value="' + v('join_code') + '"></label>' : '') +
+      (register && workspaceMode === 'join' ? '<label>课题组邀请码<input name="join_code" required maxlength="40" autocomplete="off" placeholder="向 PI 获取课题组邀请码" value="' + v('join_code') + '"></label>' : '') +
       (register && workspaceMode === 'create' ? '<label>课题组名称<input name="workspace_name" required maxlength="80" autocomplete="organization" placeholder="例如：智能感知与分子设计实验室" value="' + v('workspace_name') + '"></label>' : '') +
       (register && workspaceMode === 'create' ? Branding.pickerHTML('auth', values, busy) : '') +
       (register ? '<label>角色 / 学术身份<select name="academic_role">' + ['博士生', '硕士生', '博士后', '研究助理', 'PI / 导师'].map(function (role) { return option('academic_role', role); }).join('') + '</select></label>' : '') +
@@ -127,6 +130,7 @@
   });
   root.addEventListener('input', function (event) {
     if (event.target && event.target.name) values[event.target.name] = event.target.value;
+    if (event.target && event.target.name === 'phone') { const sp = root.querySelector('[data-lab-phone]'); if (sp) sp.textContent = event.target.value.replace(/\D/g, '') || '手机号'; }
   });
   root.addEventListener('change', function (event) {
     if (event.target && event.target.name) values[event.target.name] = event.target.value;
