@@ -155,6 +155,10 @@ async function main() {
     assert.equal(catalog.title, protocol.title);
     assert.equal(Object.hasOwn(catalog, 'content'), false);
     assert.equal(Object.hasOwn(catalog, 'attachments'), false);
+    const legacyRequest = await request('/api/protocols/' + protocol.id + '/request', { method: 'POST', cookie: m2, body: {} });
+    assert([404, 405].includes(legacyRequest.status), 'legacy single-approval request route must be disabled');
+    const legacyApproval = await request('/api/protocol-requests/obsolete/approve', { method: 'POST', cookie: m1, body: {} });
+    assert([404, 405].includes(legacyApproval.status), 'legacy single-approval route must be disabled');
     status(await request('/api/protocols/' + protocol.id + '/download', { cookie: m2 }), 403);
     status(await request('/api/protocols/' + protocol.id + '/attachments/' + protocolPdf, { cookie: m2 }), 403);
     const accessRequest = status(await request('/api/protocols/' + protocol.id + '/access-requests', { method: 'POST', cookie: m2, body: {} }), 201).data.request;
@@ -179,6 +183,7 @@ async function main() {
     const visible = status(await request('/api/wall_posts', { cookie: m2 }), 200).data.items.find(row => row.id === wallPost.id);
     assert.equal(visible.display_author, '匿名成员');
     assert.equal(Object.hasOwn(visible, 'created_by'), false);
+    assert.equal(Object.hasOwn(visible, 'author_id'), false);
     assert.equal(visible.is_mine, false);
     status(await request('/api/wall_posts/' + wallPost.id + '/reactions', { method: 'POST', cookie: m2, body: { emoji: '🧪' } }), 200);
     const reacted = status(await request('/api/wall_posts', { cookie: m1 }), 200).data.items.find(row => row.id === wallPost.id);

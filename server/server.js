@@ -467,19 +467,6 @@ function addAudit(user, action, entity, entityId, details) {
   db.audit_logs.push({ id: id('audit'), workspace_id: workspace && workspace.id, actor_id: user && user.id, action, entity, entity_id: entityId || '', details: details || {}, created_at: now() });
 }
 function isPi(user) { return roleIsPI(user); }
-function canAccessProject(user, proj) {
-  if (!user || !proj) return false;
-  if (isPi(user)) return true;
-  return proj.created_by === user.id || proj.owner_id === user.id || proj.lead_id === user.id ||
-    (Array.isArray(proj.member_ids) && proj.member_ids.includes(user.id)) ||
-    Boolean(proj.owner && proj.owner === user.name);
-}
-function canAccessByProjectId(user, projectId) {
-  if (!projectId) return false;
-  const ws = activeWorkspace(user);
-  const proj = ws && db.projects.find(p => p.id === projectId && p.workspace_id === ws.id);
-  return canAccessProject(user, proj);
-}
 function workspaceRows(collection, user) {
   const workspace = activeWorkspace(user);
   if (!workspace) return [];

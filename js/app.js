@@ -326,13 +326,19 @@
     if (id === 'daily') return S.list('logs').filter(function (l) { return l.date === today(); }).length;
     if (id === 'mailbox') return mail.unread;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').filter(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }).length; }
-    if (id === 'protocols') { const pa = pendingProtoApprovals().length; return pa || S.list('protocols').length || null; }
+    if (id === 'protocols') { const pa = pendingProtocolApprovals().length; return pa || S.list('protocols').length || null; }
     return null;
+  }
+  function pendingProtocolApprovals() {
+    const me = S.currentUser() || {};
+    return S.list('protocol_access_requests').filter(function (request) {
+      return request.status === 'pending' && (S.can('manage') || request.owner_id === me.id);
+    });
   }
   function navUrgent(id) {
     if (id === 'mailbox') return mail.unread > 0;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').some(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }); }
-    if (id === 'protocols') return pendingProtoApprovals().length > 0;
+    if (id === 'protocols') return pendingProtocolApprovals().length > 0;
     return false;
   }
   function renderNav() {
@@ -1104,7 +1110,7 @@
   function mailFiltered() {
     return mail.items.filter(function (x) {
       if (mail.filter === 'unread') return !x.read_at;
-      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request';
+      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request' || x.type === 'protocol_access';
       if (mail.filter === 'mail') return x.type === 'inbound' || x.type === 'welcome';
       return true;
     });
@@ -1112,6 +1118,7 @@
   const MAIL_TYPE = {
     nudge: ['b-amber', '催办提醒'],
     protocol_request: ['b-pku', '权限申请'],
+    protocol_access: ['b-pku', 'Protocol 审批'],
     welcome: ['b-blue', '系统通知'],
     inbound: ['b-green', '实验室邮件']
   };
@@ -1177,9 +1184,8 @@
     html += '<div class="mail-reader-panel">' + (sel ? (function () {
       const t = MAIL_TYPE[sel.type] || ['b-gray', '通知'];
       const fromName = sel.from || 'Peifeng Ji Lab';
-      const protoBtns = sel.protocol_request_id ? protoApprovalInlineBtns(sel.protocol_request_id) : '';
       const hasNudgeJump = Boolean(sel.nudge_id || sel.type === 'nudge');
-      const hasProtoJump = Boolean(sel.protocol_request_id || sel.protocol_id || sel.type === 'protocol_request');
+      const hasProtoJump = Boolean(sel.protocol_id || sel.type === 'protocol_access');
       return '<div class="mr-top"><div class="badge-row"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(sel.delivery_status) + '</div><span class="mr-time">' + esc(fmtTime(sel.created_at)) + '</span></div>' +
         '<h2 class="mr-subject">' + esc(sel.title || '(无主题)') + '</h2>' +
         '<div class="mr-meta-box">' +
@@ -1190,10 +1196,9 @@
           '</div>' +
         '</div>' +
         '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
-        ((protoBtns || hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
-          protoBtns +
-          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (protoBtns ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
-          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (protoBtns || hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
+        ((hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
+          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (hasNudgeJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往个人 Protocol' + icon('arrow', 13) + '</button>' : '') +
+          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
         '</div>' : '');
     })() : '<div class="mr-empty">' +
       '<div class="mr-empty-icon">' + mailCheckSvg(22) + '</div>' +
@@ -1265,7 +1270,6 @@
       const contact = received ? sender : recipient;
       const canReceive = received && n.status !== 'done' && n.status !== 'dismissed';
       const canCancel = !received && n.status === 'open';
-      const protoBtns = received && n.protocol_request_id ? protoApprovalInlineBtns(n.protocol_request_id) : '';
       return '<article class="card nudge-card ' + (n.status === 'open' ? 'nudge-open' : '') + '" data-row-id="' + esc(n.id) + '">' +
         '<div class="card-top"><div class="ct-main"><div class="badge-row">' +
         (n.protocol_request_id ? '<span class="badge b-pku">Protocol 审批催办</span>' : '') +
@@ -1276,8 +1280,7 @@
         (n.protocol_title ? '<span>Protocol：' + esc(n.protocol_title) + '</span>' : '') +
         (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
         (contact.email || contact.phone ? '<span class="nudge-contact">' + (contact.email ? '<a href="' + esc('mailto:' + contact.email) + '">发邮件</a>' : '') + (contact.phone ? '<a href="' + esc('sms:' + contact.phone) + '">发短信</a><a href="' + esc('tel:' + contact.phone) + '">打电话</a>' : '') + '</span>' : '') + '</div>' +
-        ((canReceive || protoBtns) ? '<div class="form-actions nudge-actions">' +
-          protoBtns +
+        (canReceive ? '<div class="form-actions nudge-actions">' +
           (canReceive ? '<button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button>' : '') +
         '</div>' : '') +
         '</article>';
@@ -1395,8 +1398,7 @@
       '<li><strong>复盘统计</strong><span>上报记录、标签与任务完成情况会进入「可视化复盘」。</span></li></ol></div>' +
       '</div>' +
       '<div class="stack">' +
-      '<div class="card">' + sectionHead('外观', '默认「暗场」显微视觉；明场适合白天强光环境') +
-      chips('set-theme', [{ label: '暗场 · 深色', value: 'dark' }, { label: '明场 · 浅色', value: 'light' }, { label: '跟随系统', value: 'auto' }], Theme.mode()) +
+      '<div class="card">' + sectionHead('外观', '暖色明场工作台；下面的风格选择仅影响你的账号') +
       '<div class="skin-picker"><h4>个人风格</h4><p class="small muted">只影响你的账号，可在不同设备间同步。</p><div class="skin-grid">' + [
         { id: 'classic', title: '经典', text: '实验台的沉静青绿' },
         { id: 'cosmic', title: '星河', text: '深空蓝与紫色微光' },
@@ -2018,8 +2020,6 @@
     if (a === 'pal-run') { runPalette(Number(el.dataset.index)); return; }
     if (a === 'open-sidebar') { openSidebar(); return; }
     if (a === 'close-sidebar') { closeSidebar(); return; }
-    if (a === 'toggle-theme') { Theme.toggle(); return; }
-    if (a === 'set-theme') { Theme.set(el.dataset.value); render(); return; }
     if (a === 'set-skin') {
       savePersonalPreferences({ skin: el.dataset.value });
       return;

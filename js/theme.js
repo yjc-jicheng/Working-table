@@ -1,12 +1,16 @@
-/* 主题：暗场（深色，默认）/ 明场（浅色）/ 跟随系统。放在 <head> 中同步执行，避免首屏闪烁。 */
+/* 暖色明场外观与个人皮肤。放在 <head> 中同步执行，避免首屏闪烁。 */
 window.LabTheme = (function () {
   'use strict';
   const KEY = 'lab-workbench:theme';
   const SKIN_KEY = 'lab-workbench:skin';
-  const DEFAULT_MODE = 'dark';
+  const DEFAULT_MODE = 'light';
   const SKINS = ['classic', 'cosmic', 'sakura'];
   const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const listeners = [];
+
+  // The deployed warm-alabaster design is a light-only interface; discard the
+  // old browser-local dark-mode toggle while preserving account-level skins.
+  try { localStorage.removeItem(KEY); } catch (_) { /* ignore restricted storage */ }
 
   function mode() {
     try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' || v === 'auto' ? v : DEFAULT_MODE; } catch (_) { return DEFAULT_MODE; }
