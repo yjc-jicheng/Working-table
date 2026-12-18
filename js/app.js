@@ -74,7 +74,11 @@
     inbox: '<path d="M3 13l3-8h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1 3h6l1-3h5"/>',
     file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>',
     timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.6 2.2M9.5 2.5h5M19 6l1.5-1.5"/>',
-    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/>'
+    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    unlock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.5-1.8"/>',
+    shield: '<path d="M12 3 4.5 6.2v5.4c0 4.9 3.2 8.7 7.5 10.1 4.3-1.4 7.5-5.2 7.5-10.1V6.2z"/><path d="m9 12 2 2 4-4"/>',
+    chat: '<path d="M20.5 11.8c0 4-3.8 7.2-8.5 7.2-1.4 0-2.7-.3-3.8-.8L3.5 19.5l1.3-3.5c-.9-1.2-1.3-2.6-1.3-4.2 0-4 3.8-7.2 8.5-7.2s8.5 3.2 8.5 7.2z"/><path d="M8.5 11.8h.01M12 11.8h.01M15.5 11.8h.01"/>'
   };
   function icon(n, size) {
     return '<svg class="ni-icon" width="' + (size || 17) + '" height="' + (size || 17) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.home) + '</svg>';
@@ -138,14 +142,29 @@
     if (/^10\.\d{4,9}\/\S+$/.test(s)) return 'https://doi.org/' + s;
     return '';
   }
+  function isPIUser() {
+    const me = AuthAdapter.current();
+    return Boolean(S.can('manage') || (me && me.role === 'pi'));
+  }
+  function scopePillHtml() {
+    if (!S.isOnline()) return '<span class="scope-pill scope-private">' + icon('shield', 13) + '本地演示空间</span>';
+    return isPIUser()
+      ? '<span class="scope-pill scope-pi">' + icon('shield', 13) + '课题组长视角 · 全部成员项目</span>'
+      : '<span class="scope-pill scope-private">' + icon('lock', 13) + '私密工作区 · 仅本人与 PI 可见</span>';
+  }
+  function projectBelongsTo(p, memberId) {
+    if (!memberId) return true;
+    return p.lead_id === memberId || p.owner_id === memberId || p.created_by === memberId || arr(p.member_ids).indexOf(memberId) >= 0;
+  }
   /* 与服务端 canWriteRow 保持一致，用来隐藏当前成员无权使用的操作 */
   function canEdit(collection, row) {
-    if (!S.isOnline() || S.can('manage')) return true;
+    if (!S.isOnline() || isPIUser()) return true;
     const me = S.currentUser();
     if (!me || !row) return false;
-    if (collection === 'logs') return row.author_id === me.id;
-    if (collection === 'tasks') return row.assignee_id === me.id || row.created_by === me.id;
-    if (collection === 'projects') return row.lead_id === me.id || row.created_by === me.id;
+    if (collection === 'logs') return row.author_id === me.id || row.created_by === me.id;
+    if (collection === 'tasks') return row.assignee_id === me.id || row.created_by === me.id || row.owner_id === me.id;
+    if (collection === 'projects') return projectBelongsTo(row, me.id);
+    if (collection === 'protocols') return Boolean(row.can_manage) || row.created_by === me.id || row.owner_id === me.id;
     return row.created_by === me.id;
   }
   function toast(msg, type) {
@@ -278,6 +297,7 @@
     calOffset: 0,
     calMode: 'week',
     projectFilter: '全部',
+    projectMember: '',
     taskQuery: '',
     taskProject: '',
     taskAssignee: '',
@@ -306,15 +326,22 @@
     if (id === 'daily') return S.list('logs').filter(function (l) { return l.date === today(); }).length;
     if (id === 'mailbox') return mail.unread;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').filter(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }).length; }
+    if (id === 'protocols') { const pa = pendingProtoApprovals().length; return pa || S.list('protocols').length || null; }
     return null;
+  }
+  function navUrgent(id) {
+    if (id === 'mailbox') return mail.unread > 0;
+    if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').some(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }); }
+    if (id === 'protocols') return pendingProtoApprovals().length > 0;
+    return false;
   }
   function renderNav() {
     document.getElementById('nav').innerHTML = NAV.map(function (g) {
       return '<div class="nav-group"><div class="nav-group-title">' + g.group + '</div>' +
         g.items.map(function (it) {
-          const c = navCount(it.id), active = state.view === it.id;
+          const c = navCount(it.id), active = state.view === it.id, urgent = navUrgent(it.id);
           return '<button type="button" class="nav-item ' + (active ? 'active' : '') + '" ' + (active ? 'aria-current="page" ' : '') + 'data-action="nav" data-view="' + it.id + '">' + icon(it.icon) + '<span>' + it.label + '</span>' +
-            (c ? '<span class="ni-count">' + c + '</span>' : '') + '</button>';
+            (c ? '<span class="ni-count' + (urgent ? ' is-urgent' : '') + '">' + c + '</span>' : '') + '</button>';
         }).join('') + '</div>';
     }).join('');
   }
@@ -350,7 +377,6 @@
     document.getElementById('menu-btn').innerHTML = icon('menu', 19);
     document.getElementById('search-btn').innerHTML = icon('search', 18);
     document.getElementById('search-trigger-icon').innerHTML = icon('search', 15);
-    document.getElementById('theme-toggle').innerHTML = icon(Theme.isDark() ? 'sun' : 'moon', 18);
     const timerIcon = document.querySelector('#timer-btn .tm-icon');
     if (timerIcon) timerIcon.innerHTML = icon('timer', 18);
     const mb = document.querySelector('#mail-btn .mb-icon'); if (mb) mb.innerHTML = icon('bell', 18);
@@ -422,8 +448,11 @@
     const weekDone = tasks.filter(function (t) { return t.completed_at && diffDays(t.completed_at) > -7; }).length;
     const reporters = S.list('members').filter(function (m) { return m.status !== 'disabled'; });
     const reportedToday = reporters.filter(function (m) { return logs.some(function (l) { return l.author_id === m.id && l.date === today(); }); }).length;
-    let html = '<div class="hero block"><div><div class="hero-kicker hud"><span>WK <b>' + String(isoWeek(new Date())).padStart(2, '0') + '</b></span>' +
-      '<span>今日上报 <b>' + reportedToday + '/' + reporters.length + '</b></span><span>本周完成 <b>' + weekDone + '</b></span>' +
+    const piView = !S.isOnline() || isPIUser();
+    let html = '<div class="hero block"><div><div class="hero-kicker">' + scopePillHtml() +
+      '<span>第 <b>' + String(isoWeek(new Date())).padStart(2, '0') + '</b> 周</span>' +
+      (piView ? '<span>今日全组上报 <b>' + reportedToday + '/' + reporters.length + '</b></span>' : '<span>近 7 天上报 <b>' + weekLogs + '</b> 条</span>') +
+      '<span>本周完成 <b>' + weekDone + '</b></span>' +
       (delayed ? '<span>延期 <b class="text-red">' + delayed + '</b></span>' : '') + '</div>' +
       '<div class="hero-title">' + hello + '，<span class="accent-text">' + esc(me.name || '同学') + '</span></div>' +
       '<div class="hero-sub">' + (mine.length ? '你有 <b>' + mine.length + '</b> 项未完成任务' + (mineOverdue ? '，其中 <b class="text-red">' + mineOverdue + '</b> 项已逾期' : '') + (mineSoon ? '，<b>' + mineSoon + '</b> 项在一周内到期' : '') + '。' : '目前没有分配给你的未完成任务。') + '</div></div>' +
@@ -475,7 +504,7 @@
       '<div class="donut-legend">' + statusSeg.map(function (s) {
         return '<div class="legend-row"><span class="swatch" style="background:' + s.color + '"></span><span>' + s.label + '</span><span class="strong">' + s.value + '</span></div>';
       }).join('') + '</div></div></div>' +
-      '<div class="card"><div class="card-head"><h3>组内最新动态</h3><button type="button" class="link" data-action="nav" data-view="daily">全部上报' + icon('arrow', 13) + '</button></div>' +
+      '<div class="card"><div class="card-head"><h3>' + (piView ? '组内最新动态' : '我的最近上报') + '</h3><button type="button" class="link" data-action="nav" data-view="daily">全部上报' + icon('arrow', 13) + '</button></div>' +
       (recent.length ? recent.map(function (l) { return logItem(l, false); }).join('') : empty('还没有上报记录，从今天的工作开始吧', 'inbox')) + '</div>' +
       '</div></div>';
     return html;
@@ -594,13 +623,20 @@
 
   /* ---------- 视图：论文项目 ---------- */
   function viewProjects() {
-    const all = S.list('projects'), tasks = S.list('tasks');
-    const list = all.filter(function (p) { return state.projectFilter === '全部' || p.kind === state.projectFilter; });
-    let html = sectionHead('论文与课题项目', S.can('manage') ? '纵览全组研究项目与成员进度。' : '这里只显示你负责的课题与项目。', addBtn('projects', '新建项目')) +
+    const all = S.list('projects'), tasks = S.list('tasks'), piView = !S.isOnline() || isPIUser();
+    const byMember = piView && state.projectMember ? all.filter(function (p) { return projectBelongsTo(p, state.projectMember); }) : all;
+    const list = byMember.filter(function (p) { return state.projectFilter === '全部' || p.kind === state.projectFilter; });
+    const memberFilterHtml = piView ? '<select data-state="projectMember" aria-label="按成员筛选项目"><option value="">全部成员（' + all.length + '）</option>' +
+      S.list('members').filter(function (m) { return m.status !== 'disabled'; }).map(function (m) {
+        const cnt = all.filter(function (p) { return projectBelongsTo(p, m.id); }).length;
+        return '<option value="' + esc(m.id) + '" ' + (state.projectMember === m.id ? 'selected' : '') + '>' + esc(m.name) + '（' + cnt + '）</option>';
+      }).join('') + '</select>' +
+      (state.projectMember ? '<button type="button" class="btn btn-sm btn-ghost" data-action="project-member-clear">清除成员筛选</button>' : '') : '';
+    let html = sectionHead('论文与课题项目 ' + scopePillHtml(), piView ? 'PI 全局视角：可按课题组成员筛选查看所有在研论文与课题进展' : '每个项目的阶段节点、任务与日报记录仅本人与 PI 可见', addBtn('projects', '新建项目')) +
       '<div class="toolbar">' + chips('project-filter', ['全部', '论文', '课题'].map(function (k) {
-        return { label: k, count: k === '全部' ? all.length : all.filter(function (p) { return p.kind === k; }).length };
-      }), state.projectFilter) + '</div>';
-    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有该类型的项目' : '还没有项目，创建第一个论文或课题项目', 'folder', all.length ? '' : addBtn('projects', '新建项目')) + '</div>';
+        return { label: k, count: k === '全部' ? byMember.length : byMember.filter(function (p) { return p.kind === k; }).length };
+      }), state.projectFilter) + memberFilterHtml + '<span class="small muted push">显示 ' + list.length + ' / ' + all.length + ' 项</span></div>';
+    if (!list.length) return html + '<div class="card">' + empty(all.length ? '当前筛选条件下没有匹配的项目' : '还没有项目，创建第一个论文或课题项目', 'folder', all.length ? '' : addBtn('projects', '新建项目')) + '</div>';
     html += '<div class="grid g2">' + list.map(function (p) {
       const ms = arr(p.milestones);
       const done = ms.filter(function (m) { return m.done; }).length;
@@ -1068,12 +1104,17 @@
   function mailFiltered() {
     return mail.items.filter(function (x) {
       if (mail.filter === 'unread') return !x.read_at;
-      if (mail.filter === 'nudge') return x.type === 'nudge';
+      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request';
       if (mail.filter === 'mail') return x.type === 'inbound' || x.type === 'welcome';
       return true;
     });
   }
-  const MAIL_TYPE = { nudge: ['b-amber', '催办提醒'], welcome: ['b-blue', '系统通知'], inbound: ['b-green', '实验室邮件'] };
+  const MAIL_TYPE = {
+    nudge: ['b-amber', '催办提醒'],
+    protocol_request: ['b-pku', '权限申请'],
+    welcome: ['b-blue', '系统通知'],
+    inbound: ['b-green', '实验室邮件']
+  };
   function viewMailbox() {
     const me = AuthAdapter.current() || {};
     const em = mail.labEmail || me.lab_email || '';
@@ -1099,18 +1140,18 @@
       '<div class="mib-right">' +
         '<label for="mail-personal" class="mib-caption">同步转发至个人常用邮箱</label>' +
         '<div class="mib-fwd-box">' +
-          '<input type="email" id="mail-personal" class="mib-fwd-input" placeholder="QQ / PKU / Gmail 常用邮箱" value="' + esc(mail.personalEmail) + '">' +
+          '<input type="email" id="mail-personal" class="mib-fwd-input" placeholder="QQ / PKU / 163 / Gmail 常用邮箱" value="' + esc(mail.personalEmail) + '">' +
           '<button type="button" class="btn btn-primary mib-save-btn" data-action="mail-save">保存</button>' +
         '</div>' +
       '</div>' +
     '</div>';
 
     html += '<div class="mail-toolbar">' +
-      '<div class="chips mail-filters">' + pill('all', '全部') + pill('unread', '未读') + pill('nudge', '催办提醒') + pill('mail', '实验室邮件') + '</div>' +
+      '<div class="chips mail-filters">' + pill('all', '全部') + pill('unread', '未读') + pill('nudge', '催办与审批') + pill('mail', '实验室邮件') + '</div>' +
       '<button type="button" class="btn btn-sm mail-readall" data-action="mail-readall" ' + (mail.unread ? '' : 'disabled') + '>' + icon('ok', 14) + '全部标为已读</button>' +
     '</div>';
 
-    if (!mail.loaded) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载收件箱…</div></div>';
+    if (!mail.loaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载收件箱…</div></div>';
 
     html += '<div class="mail-layout">' +
       '<div class="mail-list-panel">' +
@@ -1136,6 +1177,9 @@
     html += '<div class="mail-reader-panel">' + (sel ? (function () {
       const t = MAIL_TYPE[sel.type] || ['b-gray', '通知'];
       const fromName = sel.from || 'Peifeng Ji Lab';
+      const protoBtns = sel.protocol_request_id ? protoApprovalInlineBtns(sel.protocol_request_id) : '';
+      const hasNudgeJump = Boolean(sel.nudge_id || sel.type === 'nudge');
+      const hasProtoJump = Boolean(sel.protocol_request_id || sel.protocol_id || sel.type === 'protocol_request');
       return '<div class="mr-top"><div class="badge-row"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(sel.delivery_status) + '</div><span class="mr-time">' + esc(fmtTime(sel.created_at)) + '</span></div>' +
         '<h2 class="mr-subject">' + esc(sel.title || '(无主题)') + '</h2>' +
         '<div class="mr-meta-box">' +
@@ -1146,11 +1190,15 @@
           '</div>' +
         '</div>' +
         '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
-        ((sel.nudge_id || sel.type === 'nudge') ? '<div class="mr-foot"><button type="button" class="btn btn-primary btn-sm" data-action="nav" data-view="nudges">前往互相催办处理' + icon('arrow', 13) + '</button></div>' : '');
+        ((protoBtns || hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
+          protoBtns +
+          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (protoBtns ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
+          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (protoBtns || hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
+        '</div>' : '');
     })() : '<div class="mr-empty">' +
       '<div class="mr-empty-icon">' + mailCheckSvg(22) + '</div>' +
       '<div class="mr-empty-title">选择一封邮件或通知阅读</div>' +
-      '<div class="mr-empty-sub">组内任务催办提醒与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
+      '<div class="mr-empty-sub">组内任务催办、Protocol 权限审批与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
     '</div>') + '</div></div>';
 
     return html;
@@ -1217,16 +1265,24 @@
       const contact = received ? sender : recipient;
       const canReceive = received && n.status !== 'done' && n.status !== 'dismissed';
       const canCancel = !received && n.status === 'open';
+      const protoBtns = received && n.protocol_request_id ? protoApprovalInlineBtns(n.protocol_request_id) : '';
       return '<article class="card nudge-card ' + (n.status === 'open' ? 'nudge-open' : '') + '" data-row-id="' + esc(n.id) + '">' +
-        '<div class="card-top"><div class="ct-main"><div class="badge-row">' + nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
+        '<div class="card-top"><div class="ct-main"><div class="badge-row">' +
+        (n.protocol_request_id ? '<span class="badge b-pku">Protocol 审批催办</span>' : '') +
+        nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
         '<h3>' + esc(n.message || '未填写内容') + '</h3><div class="small muted">' + (received ? '来自 ' + esc(sender.name) : '发给 ' + esc(recipient.name)) + ' · ' + fmt(n.created_at) + '</div></div>' +
         (canCancel ? iconBtn('trash', '撤回催办', 'data-action="del" data-collection="nudges" data-id="' + esc(n.id) + '"', 'danger') : '') + '</div>' +
-        '<div class="nudge-meta">' + nudgeMailBadge(n) + (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
+        '<div class="nudge-meta">' + nudgeMailBadge(n) +
+        (n.protocol_title ? '<span>Protocol：' + esc(n.protocol_title) + '</span>' : '') +
+        (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
         (contact.email || contact.phone ? '<span class="nudge-contact">' + (contact.email ? '<a href="' + esc('mailto:' + contact.email) + '">发邮件</a>' : '') + (contact.phone ? '<a href="' + esc('sms:' + contact.phone) + '">发短信</a><a href="' + esc('tel:' + contact.phone) + '">打电话</a>' : '') + '</span>' : '') + '</div>' +
-        (canReceive ? '<div class="form-actions nudge-actions"><button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button></div>' : '') +
+        ((canReceive || protoBtns) ? '<div class="form-actions nudge-actions">' +
+          protoBtns +
+          (canReceive ? '<button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button>' : '') +
+        '</div>' : '') +
         '</article>';
     };
-    let html = sectionHead('互相催办', '成员之间可以针对任务或项目发起轻量提醒；电脑通知立即可用，邮件和短信需要配置对应服务商。', addBtn('nudges', '发起催办'));
+    let html = sectionHead('互相催办', '针对科研任务或 Protocol 权限发起提醒，支持工作台实时通知与实验室域名邮箱自动发信。', addBtn('nudges', '发起催办'));
     html += '<div class="mail-hint-banner"><span class="mhb-icon">' + mailCheckSvg(17) + '</span><div class="mhb-text"><strong>域名邮箱实时通知已启用</strong><span>发起催办后，系统会自动发信至对方 <code>@pfjilab.org</code> 专属邮箱（并抄送其绑定的个人常用邮箱），同时同步到「通知与邮箱」收件箱。</span></div></div>';
     html += '<div class="grid g2 nudge-columns"><div><div class="subhead"><h3>收到的催办</h3><span class="small muted">' + incoming.filter(function (n) { return n.status === 'open'; }).length + ' 条待处理</span></div>' +
       (incoming.length ? incoming.map(function (n) { return card(n, true); }).join('') : '<div class="card">' + empty('暂时没有收到催办', 'bell') + '</div>') + '</div>';
@@ -1235,7 +1291,7 @@
     return html;
   }
 
-  /* ---------- 视图：课题组 Protocol ---------- */
+  /* ---------- 视图：课题组 Protocol（锁定保护 + 申请查看 + 催办审批 + 授权管理） ---------- */
   function viewProtocols() {
     const me = S.currentUser() || {}, mine = S.list('protocols').slice().sort(function (a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
     const catalog = S.list('protocol_catalog').filter(function (p) { return !mine.some(function (own) { return own.id === p.id; }); });
@@ -1430,10 +1486,12 @@
     ] },
     protocols: { title: '课题组 Protocol', fields: [
       { k: 'title', l: 'Protocol 标题', t: 'text', req: true },
-      { k: 'purpose', l: '适用范围 / 目的', t: 'text', ph: '例如：所有细胞实验与样本命名' },
-      { k: 'status', l: '状态', t: 'select', o: ['active', 'archived'], labels: ['生效中', '已归档'], w: 'half', def: function () { return 'active'; } },
+      { k: 'category', l: '分类', t: 'select', o: ['分子与细胞实验', '空间组学与芯片', '测序与建库', '生信分析流程', '样本与数据规范', '仪器与安全'], w: 'half' },
       { k: 'version', l: '版本号', t: 'number', min: 1, max: 999, w: 'half', def: function () { return 1; } },
-      { k: 'content', l: '正文', t: 'textarea', req: true }
+      { k: 'purpose', l: '适用范围 / 目的', t: 'text', ph: '例如：适用于组织切片制备与质控' },
+      { k: 'summary', l: '目录简介（未授权成员可见）', t: 'text', ph: '简述该 Protocol 的用途，正文步骤仅对授权成员与 PI 可见' },
+      { k: 'status', l: '状态', t: 'select', o: ['active', 'archived'], labels: ['生效中', '已归档'], w: 'half', def: function () { return 'active'; } },
+      { k: 'content', l: '详细步骤与正文（受权限保护）', t: 'textarea', req: true }
     ] },
     nudges: { title: '催办', fields: [
       { k: 'recipient_id', l: '催办对象', t: 'member', req: true },
@@ -1441,7 +1499,7 @@
       { k: 'task_id', l: '关联任务', t: 'task', w: 'half' },
       { k: 'due_date', l: '希望完成日期', t: 'date', w: 'half', def: function () { return shift(3); } },
       { k: 'priority', l: '优先级', t: 'select', o: ['高', '中', '低'], w: 'half', def: function () { return '中'; } },
-      { k: 'channels', l: '通知方式', t: 'select', o: ['in_app', 'email', 'sms'], labels: ['仅电脑通知', '电脑通知 + 邮件（需配置）', '电脑通知 + 短信（需配置）'], def: function () { return 'in_app'; } },
+      { k: 'channels', l: '通知方式', t: 'select', o: ['email', 'in_app'], labels: ['工作台通知 + 实验室域名邮箱直达（推荐）', '仅工作台页面通知'], def: function () { return 'email'; } },
       { k: 'message', l: '催办内容', t: 'textarea', req: true }
     ] },
     members: { title: '课题组成员', fields: [
@@ -1606,8 +1664,7 @@
       { label: '新建日程', icon: 'plus', run: function () { setView('calendar'); openForm('events'); } },
       { label: '新建实验记录', icon: 'plus', run: function () { setView('experiments'); openForm('experiments'); } },
       { label: '打开实验计时器', icon: 'timer', run: function () { if (window.LabTimers) window.LabTimers.toggle(true); } },
-      { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } },
-      { label: Theme.isDark() ? '切换到浅色模式' : '切换到深色模式', icon: Theme.isDark() ? 'sun' : 'moon', run: function () { Theme.toggle(); } }
+      { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } }
     ].forEach(function (a) { if (!q || hit(a.label)) push({ icon: a.icon, label: a.label, hint: '操作', run: a.run }); });
     if (!q) return out;
     const sources = [
@@ -1928,7 +1985,7 @@
     state.flashId = t.id;
     toast('已移到「' + statusText(status) + '」', 'success'); render();
   }
-  const RECORD_NAMES = { projects: '项目', tasks: '任务', papers: '文献', events: '日程', analyses: '分析记录', experiments: '实验记录', reviews: '复盘记录', logs: '上报记录', weekly_reports: '周报存档', members: '成员' };
+  const RECORD_NAMES = { projects: '项目', tasks: '任务', papers: '文献', events: '日程', analyses: '分析记录', experiments: '实验记录', reviews: '复盘记录', logs: '上报记录', weekly_reports: '周报存档', protocols: 'Protocol', nudges: '催办', members: '成员' };
   function removeRecord(c, id) {
     const row = S.find(c, id);
     if (!row) return;
@@ -2048,6 +2105,7 @@
     }
     if (a === 'task-clear') { state.taskQuery = ''; state.taskProject = ''; state.taskAssignee = ''; render(); return; }
     if (a === 'project-filter') { state.projectFilter = el.dataset.value; render(); return; }
+    if (a === 'project-member-clear') { state.projectMember = ''; render(); return; }
     if (a === 'project-tasks') { state.taskQuery = ''; state.taskAssignee = ''; state.taskProject = el.dataset.id; setView('tasks'); return; }
     if (a === 'add-milestone') { openMilestoneForm(el.dataset.id); return; }
     if (a === 'del-milestone') {
@@ -2259,6 +2317,9 @@
   document.addEventListener('input', function (e) {
     if (onSearchInput(e)) return;
     if (e.target.id === 'rf-content' || e.target.id === 'rf-date' || e.target.id === 'rf-hours' || e.target.id === 'rf-project') readReport();
+    if (e.target.id === 'wall-input') wall.content = e.target.value;
+    if (e.target.id === 'wall-alias') wall.alias = e.target.value;
+    if (e.target.dataset && e.target.dataset.wallReply) wall.replyText[e.target.dataset.wallReply] = e.target.value;
   });
   document.addEventListener('compositionend', function (e) { onSearchInput({ target: e.target, isComposing: false }); });
   document.addEventListener('keydown', function (e) {
@@ -2275,6 +2336,12 @@
       if (e.key === 'Enter') { e.preventDefault(); runPalette(palette.index); }
       return;
     }
+    if (e.key === 'Enter' && !e.isComposing && e.target && e.target.dataset && e.target.dataset.wallReply) {
+      e.preventDefault();
+      const sendBtn = document.querySelector('[data-action="wall-send-comment"][data-id="' + e.target.dataset.wallReply + '"]');
+      if (sendBtn) sendBtn.click();
+      return;
+    }
     if (e.key === 'Escape') { if (modalOpen()) closeModal(); else closeSidebar(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     if (e.key === '/' && !typing && !modalOpen() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); return; }
@@ -2285,7 +2352,6 @@
     gPending = 0;
     if (k === 'g') { gPending = Date.now(); return; }
     if (k === 't' && window.LabTimers) { e.preventDefault(); window.LabTimers.toggle(); return; }
-    if (k === 'l') { e.preventDefault(); Theme.toggle(); render(); return; }
     if (k === 'n' && NEW_FOR[state.view]) { e.preventDefault(); openForm(NEW_FOR[state.view], null, state.view === 'tasks' && state.taskProject ? { project_id: state.taskProject } : {}); }
   });
 
@@ -2299,7 +2365,7 @@
     const go = Object.keys(GOTO).map(function (key) { return row(['G', key.toUpperCase()], TITLES[GOTO[key]][1]); }).join('');
     showModal('<div class="modal-head"><h3>' + icon('keyboard', 18) + ' 键盘快捷键</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
       '<div class="modal-body"><div class="kb-section hud">General</div>' +
-      row([mod + ' K'], '搜索与跳转') + row(['/'], '搜索与跳转') + row(['N'], '在当前页面新建') + row(['T'], '实验计时器') + row(['L'], '明场 / 暗场切换') + row(['?'], '显示本面板') + row(['Esc'], '关闭弹窗 / 面板') +
+      row([mod + ' K'], '搜索与跳转') + row(['/'], '搜索与跳转') + row(['N'], '在当前页面新建') + row(['T'], '实验计时器') + row(['?'], '显示本面板') + row(['Esc'], '关闭弹窗 / 面板') +
       '<div class="kb-section hud">Go to</div><div class="kb-grid">' + go + '</div></div>');
   }
 
@@ -2342,7 +2408,6 @@
     state.view = v; closeSidebar(); closePalette(); render(); window.scrollTo(0, 0);
   });
   document.getElementById('quick-report').addEventListener('click', goReport);
-  Theme.onChange(renderChrome);
   S.onError(function (err) {
     toast('同步失败：' + (err && err.message ? err.message : '请检查网络后重试'), 'error');
     render();
@@ -2351,7 +2416,10 @@
   renderChrome();
   mountToday();
   render();
-  if (S.isOnline()) { loadMail(); setInterval(function () { if (!document.hidden) loadMail(true); }, 60000); }
+  if (S.isOnline()) {
+    loadMail();
+    setInterval(function () { if (!document.hidden) loadMail(true); }, 60000);
+  }
   if (window.LabNotifications) window.LabNotifications.check();
   }
   S.init().then(boot).catch(function (err) {
