@@ -13,7 +13,7 @@ const schools = require('../js/schools.js');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lZkAAAAASUVORK5CYII=', 'base64');
 const customLogo = 'data:image/png;base64,' + png.toString('base64');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-let tempRoot, appRoot, child, baseUrl, serverOutput = '', checks = 0;
+let tempRoot, appRoot, child, baseUrl, serverOutput = '', checks = 0, registrationPhone = 0;
 
 async function check(name, fn) {
   await fn();
@@ -87,9 +87,11 @@ async function stop() {
 }
 
 async function register(email, workspaceMode, extra = {}) {
+  registrationPhone++;
   return request('/api/auth/register', {
     method: 'POST', body: {
       name: '测试成员', email, password: 'Isolated-test-password-123',
+      phone: '1385555' + String(registrationPhone).padStart(4, '0'),
       workspace_mode: workspaceMode, ...extra
     }
   });
@@ -399,13 +401,17 @@ async function main() {
     status(await request('/api/tasks/' + taskId, { method: 'PATCH', cookie: otherCookie, body: { title: '不得修改外组任务' } }), 404);
   });
 
-  await check('protocols are PI-managed and workspace-scoped', async () => {
-    const denied = status(await request('/api/protocols', { method: 'POST', cookie: memberCookie, body: { title: '成员不得发布', content: 'x' } }), 403);
-    assert.equal(denied.data.error, 'forbidden');
-    const created = status(await request('/api/protocols', { method: 'POST', cookie: piCookie, body: { title: '样本命名 Protocol', purpose: '所有新样本', content: '日期-项目-编号', version: 1 } }), 201).data.item;
-    assert.equal(status(await request('/api/protocols', { cookie: memberCookie }), 200).data.items.some(row => row.id === created.id), true);
+  await check('members own their uploaded protocols while PI sees all workspace protocols', async () => {
+    const memberProtocol = status(await request('/api/protocols', { method: 'POST', cookie: memberCookie, body: { title: '成员私有 Protocol', content: '成员自己的操作步骤', owner_id: 'forged-owner' } }), 201).data.item;
+    assert.equal(memberProtocol.owner_id, status(await request('/api/auth/me', { cookie: memberCookie }), 200).data.user.id);
+    const created = status(await request('/api/protocols', { method: 'POST', cookie: piCookie, body: { title: 'PI Protocol', purpose: 'PI 自己上传', content: 'PI 的实验步骤', version: 1 } }), 201).data.item;
+    const memberProtocols = status(await request('/api/protocols', { cookie: memberCookie }), 200).data.items;
+    assert.equal(memberProtocols.some(row => row.id === memberProtocol.id), true);
+    assert.equal(memberProtocols.some(row => row.id === created.id), false);
+    assert.equal(status(await request('/api/protocols', { cookie: piCookie }), 200).data.items.some(row => row.id === memberProtocol.id), true);
     assert.equal(status(await request('/api/protocols', { cookie: otherCookie }), 200).data.items.some(row => row.id === created.id), false);
-    status(await request('/api/protocols/' + created.id, { method: 'PATCH', cookie: memberCookie, body: { content: '成员不得修改' } }), 403);
+    status(await request('/api/protocols/' + created.id, { method: 'PATCH', cookie: memberCookie, body: { content: '越权修改' } }), 403);
+    status(await request('/api/protocols/' + memberProtocol.id, { method: 'PATCH', cookie: memberCookie, body: { content: '成员自己的修订' } }), 200);
     status(await request('/api/protocols/' + created.id, { method: 'PATCH', cookie: piCookie, body: { status: 'archived', version: 2 } }), 200);
   });
 
@@ -413,7 +419,7 @@ async function main() {
     const member = status(await request('/api/auth/me', { cookie: memberCookie }), 200).data.user;
     const nudge = status(await request('/api/nudges', { method: 'POST', cookie: piCookie, body: { recipient_id: member.id, task_id: taskId, message: '请在今天下班前补充任务结果', priority: '高', channels: ['in_app', 'email'] } }), 201).data.item;
     assert.deepEqual(nudge.channels, ['in_app', 'email']);
-    assert.equal(nudge.delivery.email, 'not_configured');
+    assert.equal(nudge.delivery.email, 'queued');
     assert.equal(status(await request('/api/nudges', { cookie: memberCookie }), 200).data.items.some(row => row.id === nudge.id), true);
     assert.equal(status(await request('/api/nudges', { cookie: otherCookie }), 200).data.items.some(row => row.id === nudge.id), false);
     status(await request('/api/nudges/' + nudge.id, { method: 'PATCH', cookie: memberCookie, body: { status: 'done', message: '不应修改正文' } }), 200);

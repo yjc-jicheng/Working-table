@@ -27,6 +27,9 @@
     }
     // A school-specific URL gives Safari a new page-icon cache key after branding changes.
     if (goToWorkspacePage(S.workspace())) return;
+    const personal = S.preferences();
+    Theme.setSkin(personal.skin);
+    document.documentElement.toggleAttribute('data-reduced-motion', Boolean(personal.reducedMotion));
 
   /* ---------- 认证适配器 ---------- */
   const AuthAdapter = {
@@ -246,7 +249,8 @@
     { group: '协作', items: [
       { id: 'mailbox', label: '通知与邮箱', icon: 'inbox' },
       { id: 'nudges', label: '互相催办', icon: 'bell' },
-      { id: 'protocols', label: '课题组 Protocol', icon: 'file' }
+      { id: 'protocols', label: '个人 Protocol', icon: 'file' },
+      { id: 'wall', label: '课题组吐槽墙', icon: 'spark' }
     ] },
     { group: '课题组', items: [
       { id: 'members', label: '成员与权限', icon: 'users' },
@@ -259,7 +263,7 @@
     experiments: ['研究管理', '实验记录'],
     papers: ['研究管理', '文献管理'], calendar: ['研究管理', '科研日历'],
     analyses: ['数据与复盘', '数据分析'], reviews: ['数据与复盘', '可视化复盘'],
-    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '课题组 Protocol'],
+    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '个人 Protocol'], wall: ['协作', '课题组吐槽墙'],
     members: ['课题组', '成员与权限'], settings: ['课题组', '设置']
   };
   function viewFromHash() {
@@ -278,8 +282,10 @@
     taskProject: '',
     taskAssignee: '',
     paperFilter: '全部',
+    paperCategory: '全部',
     paperQuery: '',
     paperSort: 'recent',
+    wallFilter: '全部',
     experimentQuery: '',
     logScope: 'all',
     logLimit: 8,
@@ -590,7 +596,7 @@
   function viewProjects() {
     const all = S.list('projects'), tasks = S.list('tasks');
     const list = all.filter(function (p) { return state.projectFilter === '全部' || p.kind === state.projectFilter; });
-    let html = sectionHead('论文与课题项目', '管理研究项目、拆解阶段任务、记录关键成果与待办事项', addBtn('projects', '新建项目')) +
+    let html = sectionHead('论文与课题项目', S.can('manage') ? '纵览全组研究项目与成员进度。' : '这里只显示你负责的课题与项目。', addBtn('projects', '新建项目')) +
       '<div class="toolbar">' + chips('project-filter', ['全部', '论文', '课题'].map(function (k) {
         return { label: k, count: k === '全部' ? all.length : all.filter(function (p) { return p.kind === k; }).length };
       }), state.projectFilter) + '</div>';
@@ -680,8 +686,9 @@
     const q = state.paperQuery.trim().toLowerCase();
     const list = all.filter(function (p) {
       const okFilter = state.paperFilter === '全部' || p.read_state === state.paperFilter;
-      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.note || '')).toLowerCase().indexOf(q) >= 0;
-      return okFilter && okQuery;
+      const okCategory = state.paperCategory === '全部' || (p.category || '待整理') === state.paperCategory;
+      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.note || '') + (p.category || '')).toLowerCase().indexOf(q) >= 0;
+      return okFilter && okCategory && okQuery;
     });
     if (state.paperSort === 'year') list.sort(function (a, b) { return (Number(b.year) || 0) - (Number(a.year) || 0); });
     if (state.paperSort === 'rating') list.sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); });
@@ -690,17 +697,25 @@
       '<div class="toolbar">' + chips('paper-filter', ['全部', '待读', '略读', '精读'].map(function (f) {
         return { label: f, count: f === '全部' ? all.length : all.filter(function (p) { return p.read_state === f; }).length };
       }), state.paperFilter) +
+      '<select class="mini paper-category-select" data-state="paperCategory" aria-label="按分类筛选"><option value="全部">全部分类</option>' + ['待整理', '方法学', '综述', '课题相关', '必读文献', '其他'].map(function (category) {
+        return '<option value="' + esc(category) + '" ' + (state.paperCategory === category ? 'selected' : '') + '>' + esc(category) + '</option>';
+      }).join('') + '</select>' +
       '<select class="push" data-state="paperSort" aria-label="排序方式">' + [['recent', '按添加顺序'], ['year', '按年份'], ['rating', '按评分']].map(function (o) {
         return '<option value="' + o[0] + '" ' + (state.paperSort === o[0] ? 'selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select>' +
       '<div class="search-box">' + icon('search', 15) + '<input type="search" id="paper-search" data-state="paperQuery" placeholder="搜索标题 / 作者 / 标签 / 笔记" value="' + esc(state.paperQuery) + '"></div></div>';
     if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有匹配的文献' : '文献库还是空的，添加第一篇文献', 'book', all.length ? '' : addBtn('papers', '添加文献')) + '</div>';
-    html += '<div class="card table-card"><div class="table-scroll"><table class="table"><thead><tr><th style="width:34%">文献</th><th>标签</th><th>关联项目</th><th>阅读状态</th><th>评分</th><th>笔记</th><th aria-label="操作"></th></tr></thead><tbody>' +
+    html += '<div class="card table-card"><div class="table-scroll"><table class="table"><thead><tr><th style="width:30%">文献</th><th>分类 / 标签</th><th>关联项目</th><th>阅读状态</th><th>评分</th><th>笔记与文件</th><th aria-label="操作"></th></tr></thead><tbody>' +
       list.map(function (p) {
         const url = safeUrl(p.url), editable = canEdit('papers', p), rating = Number(p.rating) || 0;
+        const files = arr(p.attachments).map(function (file) {
+          return '<button type="button" class="paper-file-link" data-action="download-paper-file" data-id="' + esc(p.id) + '" data-file-id="' + esc(file.id) + '" data-filename="' + esc(file.name) + '">' + icon('download', 12) + esc(file.name) + '</button>' +
+            (editable ? '<button type="button" class="icon-btn sm" data-action="delete-paper-file" data-id="' + esc(p.id) + '" data-file-id="' + esc(file.id) + '" title="移除附件" aria-label="移除附件">' + icon('close', 12) + '</button>' : '');
+        }).join('');
+        const upload = editable && S.isOnline() ? '<div class="paper-upload-row"><select id="paper-kind-' + esc(p.id) + '" class="mini" aria-label="附件类型"><option value="pdf">PDF 文献</option><option value="note">阅读笔记</option><option value="report">阅读报告</option><option value="other">其他</option></select><button type="button" class="btn btn-sm" data-action="pick-paper-file" data-input-id="paper-file-' + esc(p.id) + '">' + icon('upload', 12) + '上传</button><input type="file" id="paper-file-' + esc(p.id) + '" class="visually-hidden paper-file-input" data-id="' + esc(p.id) + '" data-kind-select-id="paper-kind-' + esc(p.id) + '" accept=".pdf,.docx,.xlsx,.txt,.csv,.tsv"></div>' : '';
         return '<tr data-row-id="' + esc(p.id) + '"><td><div class="td-title">' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(p.title) + icon('link', 13) + '</a>' : esc(p.title)) + '</div>' +
-          '<div class="td-sub">' + esc([p.authors, p.year || '', p.venue].filter(Boolean).join(' · ')) + '</div></td>' +
-          '<td><div class="tag-row">' + arr(p.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></td>' +
+          '<div class="td-sub">' + esc([p.authors, p.year || '', p.venue].filter(Boolean).join(' · ')) + (p.shared_by ? ' · 分享自 ' + esc(p.shared_by) : '') + '</div></td>' +
+          '<td><span class="badge b-purple">' + esc(p.category || '待整理') + '</span><div class="tag-row">' + arr(p.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></td>' +
           '<td class="small">' + esc(projectTitle(p.project_id)) + '</td>' +
           '<td><select class="paper-state mini" data-id="' + esc(p.id) + '" aria-label="阅读状态" ' + (editable ? '' : 'disabled') + '>' + ['待读', '略读', '精读'].map(function (s) {
             return '<option ' + (p.read_state === s ? 'selected' : '') + '>' + s + '</option>';
@@ -708,8 +723,8 @@
           '<td><div class="stars" role="group" aria-label="评分 ' + rating + ' / 5">' + [1, 2, 3, 4, 5].map(function (n) {
             return '<button type="button" class="star ' + (n <= rating ? 'on' : '') + '" ' + (editable ? 'data-action="rate-paper" data-id="' + esc(p.id) + '" data-value="' + n + '"' : 'disabled') + ' aria-label="' + n + ' 星">★</button>';
           }).join('') + '</div></td>' +
-          '<td><div class="td-note" title="' + esc(p.note || '') + '">' + esc(p.note || '—') + '</div></td>' +
-          '<td>' + rowActions('papers', p) + '</td></tr>';
+          '<td><div class="td-note" title="' + esc(p.note || '') + '">' + esc(p.note || '—') + '</div><div class="paper-files">' + files + '</div>' + upload + '</td>' +
+          '<td>' + (editable ? '<button type="button" class="btn btn-sm paper-share" data-action="share-paper" data-id="' + esc(p.id) + '">转发</button>' + rowActions('papers', p) : '') + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
     return html;
   }
@@ -1222,20 +1237,76 @@
 
   /* ---------- 视图：课题组 Protocol ---------- */
   function viewProtocols() {
-    const all = S.list('protocols').slice().sort(function (a, b) { return (a.status === 'archived') - (b.status === 'archived') || String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
-    const manage = S.can('manage');
-    let html = sectionHead('课题组 Protocol', '把样本、数据、命名、汇报和安全要求写成组内共同遵守的操作规范。', manage ? addBtn('protocols', '新建 Protocol') : '');
-    if (!all.length) return html + '<div class="card">' + empty('还没有课题组 Protocol', 'file', manage ? addBtn('protocols', '新建 Protocol') : '请让 PI 发布第一份 Protocol') + '</div>';
-    return html + '<div class="grid g2 protocol-grid">' + all.map(function (p) {
-      const editable = manage, owner = member(p.owner_id || p.created_by);
-      return '<article class="card protocol-card ' + (p.status === 'archived' ? 'is-archived' : '') + '" data-row-id="' + esc(p.id) + '"><div class="card-top"><div class="ct-main"><div class="badge-row"><span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><div class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 维护人 ' + esc(owner.name) + '</div></div>' + (editable ? rowActions('protocols', p) : '') + '</div>' +
-        '<div class="protocol-content">' + esc(p.content || '暂无正文') + '</div><div class="small muted protocol-foot">最近更新：' + fmt(p.updated_at || p.created_at) + '</div></article>';
+    const me = S.currentUser() || {}, mine = S.list('protocols').slice().sort(function (a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
+    const catalog = S.list('protocol_catalog').filter(function (p) { return !mine.some(function (own) { return own.id === p.id; }); });
+    const requests = S.list('protocol_access_requests'), manage = S.can('manage');
+    let html = sectionHead('个人 Protocol', '你上传的内容仅自己可见；PI 可查看全组，下载他人的内容需上传者与 PI 双重批准。', addBtn('protocols', '新建 Protocol'));
+    const filesFor = function (protocol, editable) {
+      const files = arr(protocol.attachments).map(function (file) {
+        return '<button type="button" class="paper-file-link" data-action="download-protocol-file" data-id="' + esc(protocol.id) + '" data-file-id="' + esc(file.id) + '" data-filename="' + esc(file.name) + '">' + icon('download', 12) + esc(file.name) + '</button>' +
+          (editable ? '<button type="button" class="icon-btn sm" data-action="delete-protocol-file" data-id="' + esc(protocol.id) + '" data-file-id="' + esc(file.id) + '" title="移除附件" aria-label="移除附件">' + icon('close', 12) + '</button>' : '');
+      }).join('');
+      const upload = editable && S.isOnline() ? '<div class="protocol-upload-row"><button type="button" class="btn btn-sm" data-action="pick-protocol-file" data-input-id="protocol-file-' + esc(protocol.id) + '">' + icon('upload', 12) + '上传文件</button><input type="file" id="protocol-file-' + esc(protocol.id) + '" class="visually-hidden protocol-file-input" data-id="' + esc(protocol.id) + '" accept=".pdf,.docx,.xlsx,.txt,.csv,.tsv"></div>' : '';
+      return '<div class="paper-files">' + files + '</div>' + upload;
+    };
+    const approvalQueue = requests.filter(function (request) {
+      return request.status === 'pending' && (manage || request.owner_id === me.id);
+    });
+    if (approvalQueue.length) html += '<div class="card protocol-approvals"><h3>待我审批</h3><div class="stack-sm">' + approvalQueue.map(function (request) {
+      const isOwner = request.owner_id === me.id, isPI = manage;
+      const canApprove = (isOwner && !request.owner_approved_at) || (isPI && !request.pi_approved_at);
+      return '<div class="protocol-request-row"><div><strong>' + esc(request.protocol_title || 'Protocol') + '</strong><div class="small muted">' + esc(request.requester_name || '成员') + ' 申请下载 · ' + (request.owner_approved_at ? '上传者已同意' : '等待上传者') + ' · ' + (request.pi_approved_at ? 'PI 已同意' : '等待 PI') + '</div></div>' +
+        (canApprove ? '<div class="form-actions wrap">' + ((isOwner && !request.owner_approved_at) || (isPI && !request.pi_approved_at) ? '<button type="button" class="btn btn-sm btn-primary" data-action="protocol-approve" data-id="' + esc(request.id) + '">同意下载</button><button type="button" class="btn btn-sm btn-danger" data-action="protocol-deny" data-id="' + esc(request.id) + '">拒绝</button>' : '') + '</div>' : '<span class="badge b-green">已同意</span>') + '</div>';
+    }).join('') + '</div></div>';
+    html += '<h2 class="subhead">我的 Protocol' + (manage ? ' 与全组内容' : '') + '</h2>';
+    html += mine.length ? '<div class="grid g2 protocol-grid">' + mine.map(function (p) {
+      const editable = canEdit('protocols', p), owner = member(p.owner_id || p.created_by);
+      return '<article class="card protocol-card" data-row-id="' + esc(p.id) + '"><div class="card-top"><div class="ct-main"><div class="badge-row"><span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><div class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 上传者 ' + esc(owner && owner.name || '成员') + '</div></div>' + (editable ? rowActions('protocols', p) : '') + '</div>' +
+        '<div class="protocol-content">' + esc(p.content || '暂无文字内容') + '</div>' + filesFor(p, editable) + '<div class="protocol-card-foot"><span class="small muted">最近更新：' + fmt(p.updated_at || p.created_at) + '</span><button type="button" class="btn btn-sm" data-action="download-protocol" data-id="' + esc(p.id) + '" data-filename="' + esc(p.title) + '">' + icon('download', 12) + '下载文本</button></div></article>';
+    }).join('') + '</div>' : '<div class="card">' + empty('你还没有上传 Protocol', 'file', addBtn('protocols', '新建 Protocol')) + '</div>';
+    if (!manage) {
+      html += '<h2 class="subhead">其他成员的 Protocol</h2>';
+      html += catalog.length ? '<div class="grid g2 protocol-grid">' + catalog.map(function (p) {
+        const request = requests.filter(function (r) { return r.protocol_id === p.id; }).sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); })[0];
+        const approved = Boolean(request && request.status === 'approved');
+        const waiting = Boolean(request && request.status === 'pending');
+        const attachments = approved ? filesFor(p, false) : '';
+        const requestButton = approved ? '<button type="button" class="btn btn-sm btn-primary" data-action="download-protocol" data-id="' + esc(p.id) + '" data-filename="' + esc(p.title) + '">' + icon('download', 12) + '下载正文</button>' :
+          waiting ? '<span class="badge b-amber">等待双重审批</span>' : '<button type="button" class="btn btn-sm" data-action="request-protocol" data-id="' + esc(p.id) + '">申请下载</button>';
+        return '<article class="card protocol-card protocol-catalog-card"><div class="badge-row"><span class="badge b-gray">其他成员上传</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><p class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 上传者 ' + esc(p.owner_name || (member(p.owner_id) || {}).name || '成员') + '</p><div class="protocol-catalog-actions">' + requestButton + '</div>' + attachments + '</article>';
+      }).join('') + '</div>' : '<div class="card"><div class="small muted">其他成员暂未上传 Protocol。</div></div>';
+    }
+    return html;
+  }
+
+  function viewWall() {
+    const categories = ['科研脑洞', '实验翻车', '今日进度', '生活碎碎念'];
+    const colors = ['rose', 'mint', 'lavender', 'butter', 'sky'];
+    const all = S.list('wall_posts').slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    const posts = all.filter(function (post) { return state.wallFilter === '全部' || post.category === state.wallFilter; });
+    let html = sectionHead('课题组吐槽墙', '说说实验室里的小发现、卡住的时刻和今天的好消息。仅课题组登录成员可见。', '<button type="button" class="btn btn-sm" data-action="wall-pick">随机看看</button>');
+    html += '<form id="wall-form" class="wall-compose card"><div class="wall-compose-head"><div><h3>贴一张新纸条</h3><p class="small muted">每条都可以选实名或匿名。匿名显示不带作者姓名。</p></div><span class="wall-doodle">✦</span></div>' +
+      '<label class="field full"><span>写点什么</span><textarea name="content" rows="3" maxlength="400" required placeholder="比如：今天终于找到了那个总是跑偏的参数…"></textarea><small class="field-hint">最多 400 字</small></label>' +
+      '<div class="wall-compose-options"><label class="field"><span>心情</span><select name="category">' + categories.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field"><span>纸条颜色</span><select name="color">' + colors.map(function (c) { return '<option value="' + c + '">' + ({ rose: '樱花粉', mint: '薄荷绿', lavender: '薰衣草', butter: '奶油黄', sky: '晴空蓝' }[c]) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="wall-anon"><input type="checkbox" name="anonymous" checked><span>匿名发布</span></label><button class="btn btn-primary" type="submit">贴上墙</button></div></form>' +
+      '<div class="wall-filter-row">' + chips('wall-filter', ['全部'].concat(categories), state.wallFilter) + '<span class="small muted">' + posts.length + ' 张纸条</span></div>';
+    if (!posts.length) return html + '<div class="card wall-empty"><div class="wall-doodle">☁</div><strong>墙上还很空</strong><span class="small muted">写下第一张纸条，让今天留下点痕迹。</span></div>';
+    html += '<div class="wall-grid">' + posts.map(function (post, index) {
+      const reactions = arr(post.reactions), emojis = ['❤️', '😂', '👏', '🧪', '💡', '🌱'];
+      const buttons = emojis.map(function (emoji) {
+        const current = reactions.find(function (r) { return r.emoji === emoji; });
+        return '<button type="button" class="wall-reaction ' + (current && current.reacted ? 'is-active' : '') + '" data-action="wall-react" data-id="' + esc(post.id) + '" data-emoji="' + emoji + '" aria-label="回应 ' + emoji + '">' + emoji + '<span>' + Number(current && current.count || 0) + '</span></button>';
+      }).join('');
+      const remove = post.is_mine || S.can('manage') ? '<button type="button" class="wall-remove" data-action="wall-delete" data-id="' + esc(post.id) + '" aria-label="删除纸条">×</button>' : '';
+      return '<article class="wall-note wall-' + esc(post.color || 'butter') + '" style="--note-tilt:' + ((index % 3) - 1) * .7 + 'deg" data-row-id="' + esc(post.id) + '"><div class="wall-note-top"><span class="badge">' + esc(post.category || '生活碎碎念') + '</span>' + remove + '</div><p class="wall-note-content">' + esc(post.content || '') + '</p><div class="wall-note-meta"><span>— ' + esc(post.display_author || '匿名成员') + '</span><time>' + fmt(post.created_at) + '</time></div><div class="wall-reactions">' + buttons + '</div></article>';
     }).join('') + '</div>';
+    return html;
   }
 
   /* ---------- 视图：设置 ---------- */
   function viewSettings() {
-    const cfg = S.aiConfig(), workspace = S.workspace() || {}, manage = S.can('manage');
+    const cfg = S.aiConfig(), workspace = S.workspace() || {}, manage = S.can('manage'), personalPrefs = S.preferences();
     const N = window.LabNotifications, nStatus = N ? N.status() : 'unsupported', prefs = N ? N.prefs() : {};
     const nText = { unsupported: '当前浏览器不支持通知', denied: '浏览器已拒绝通知权限，请在地址栏的网站设置中重新允许', enabled: '已开启', off: '未开启' }[nStatus];
     const toggle = function (key, label, hint) {
@@ -1269,7 +1340,16 @@
       '</div>' +
       '<div class="stack">' +
       '<div class="card">' + sectionHead('外观', '默认「暗场」显微视觉；明场适合白天强光环境') +
-      chips('set-theme', [{ label: '暗场 · 深色', value: 'dark' }, { label: '明场 · 浅色', value: 'light' }, { label: '跟随系统', value: 'auto' }], Theme.mode()) + '</div>' +
+      chips('set-theme', [{ label: '暗场 · 深色', value: 'dark' }, { label: '明场 · 浅色', value: 'light' }, { label: '跟随系统', value: 'auto' }], Theme.mode()) +
+      '<div class="skin-picker"><h4>个人风格</h4><p class="small muted">只影响你的账号，可在不同设备间同步。</p><div class="skin-grid">' + [
+        { id: 'classic', title: '经典', text: '实验台的沉静青绿' },
+        { id: 'cosmic', title: '星河', text: '深空蓝与紫色微光' },
+        { id: 'sakura', title: '樱花', text: '柔和粉色与晨光' }
+      ].map(function (skin) { return '<button type="button" class="skin-card skin-' + skin.id + ' ' + (personalPrefs.skin === skin.id ? 'is-selected' : '') + '" data-action="set-skin" data-value="' + skin.id + '"><span class="skin-preview"><i></i><i></i><i></i></span><strong>' + skin.title + '</strong><small>' + skin.text + '</small>' + (personalPrefs.skin === skin.id ? '<span class="skin-current">使用中</span>' : '') + '</button>'; }).join('') + '</div></div>' + '</div>' +
+      '<div class="card pet-settings">' + sectionHead('养一只桌宠', '原创小伙伴只在你的屏幕角落陪伴，不会读取或发送任何工作数据。') +
+      '<label class="field"><span>选择伙伴</span><select data-action="pref-pet">' + Object.keys(PETS).map(function (id) { const pet = PETS[id]; return '<option value="' + id + '" ' + (personalPrefs.pet === id ? 'selected' : '') + '>' + pet.emoji + ' ' + pet.name + '</option>'; }).join('') + '</select></label>' +
+      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在角落显示桌宠</strong><small>随时可以隐藏</small></span></label>' +
+      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="reducedMotion" ' + (personalPrefs.reducedMotion ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>减少动画</strong><small>照顾容易受动态效果影响的成员</small></span></label></div>' +
       '<div class="card">' + sectionHead('电脑通知', '工作台页面打开时，由浏览器发出提醒',
         nStatus === 'enabled' ? '<button type="button" class="btn btn-sm" data-action="disable-notifications">关闭通知</button>' :
         '<button type="button" class="btn btn-sm btn-primary" data-action="enable-notifications" ' + (nStatus === 'unsupported' ? 'disabled' : '') + '>' + icon('bell', 14) + '开启通知</button>') +
@@ -1319,6 +1399,7 @@
     ] },
     papers: { title: '文献', fields: [
       { k: 'title', l: '标题', t: 'text', req: true },
+      { k: 'category', l: '分类', t: 'select', o: ['待整理', '方法学', '综述', '课题相关', '必读文献', '其他'], w: 'half', def: function () { return '待整理'; } },
       { k: 'authors', l: '作者', t: 'text', w: 'half' },
       { k: 'year', l: '年份', t: 'number', min: 0, max: 2100, w: 'half', def: function () { return new Date().getFullYear(); } },
       { k: 'venue', l: '期刊 / 会议', t: 'text', w: 'half' },
@@ -1694,7 +1775,7 @@
   const VIEWS = {
     overview: viewOverview, daily: viewDaily, projects: viewProjects, tasks: viewTasks,
     experiments: viewExperiments, papers: viewPapers, calendar: viewCalendar, analyses: viewAnalyses, reviews: viewReviews,
-    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, members: viewMembers, settings: viewSettings
+    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, wall: viewWall, members: viewMembers, settings: viewSettings
   };
   function render() {
     const root = document.getElementById('view');
@@ -1704,6 +1785,7 @@
     Charts.reset();
     renderBrand(); renderNav(); renderMemberSwitch(); renderTopbar();
     root.innerHTML = (VIEWS[state.view] || viewOverview)();
+    renderPetWidget();
     if (state.view === 'settings') Branding.mount(root, S.workspace());
     root.dataset.view = state.view;
     if (state.renderedView !== state.view) {
@@ -1758,6 +1840,86 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     } catch (err) { toast('下载失败：' + err.message, 'error'); }
   }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = filename || '下载文件';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1200);
+  }
+  const PETS = {
+    otter: { name: '水獭', emoji: '🦦', lines: ['先喝口水，再继续努力。', '今天也在认真漂流。', '你写代码，我帮你看着泡泡。'] },
+    capybara: { name: '水豚', emoji: '🐹', lines: ['稳住，事情会慢慢变好。', '休息一下也算科研计划。', '今日份平静已送达。'] },
+    axolotl: { name: '六角恐龙', emoji: '🫧', lines: ['愿灵感像气泡一样冒出来。', '实验不顺时，先游一圈。', '新的一天，新的再生能力。'] },
+    tardigrade: { name: '缓步动物', emoji: '🧬', lines: ['慢一点，也能走得很远。', '抗压小能手正在陪伴你。', '今天的微小进展也值得记下。'] },
+    pufferfish: { name: '河豚', emoji: '🐡', lines: ['灵感来啦，鼓起勇气试试看。', '遇到难题，先把自己放松。', '我在旁边鼓鼓气。'] },
+    labmouse: { name: '实验室小鼠', emoji: '🐁', lines: ['数据会记得你的耐心。', '小步迭代，也是在前进。', '今天要不要检查一下对照组？'] }
+  };
+  function savePersonalPreferences(patch) {
+    const previous = S.preferences();
+    if (patch.skin) Theme.setSkin(patch.skin);
+    if (patch.reducedMotion !== undefined) document.documentElement.toggleAttribute('data-reduced-motion', Boolean(patch.reducedMotion));
+    return S.setPreferences(patch).then(function () { render(); toast('个人设置已保存', 'success'); }).catch(function (err) {
+      Theme.setSkin(previous.skin); document.documentElement.toggleAttribute('data-reduced-motion', Boolean(previous.reducedMotion));
+      render(); toast('个人设置保存失败：' + err.message, 'error');
+    });
+  }
+  function renderPetWidget() {
+    const dock = document.getElementById('pet-companion');
+    if (!dock) return;
+    const prefs = S.preferences(), pet = PETS[prefs.pet] || PETS.otter;
+    if (!prefs.petVisible || !S.isAuthenticated()) { dock.innerHTML = ''; dock.hidden = true; return; }
+    dock.hidden = false;
+    dock.innerHTML = '<button type="button" class="pet-companion pet-' + esc(prefs.pet) + '" data-action="pet-greet" title="摸摸' + esc(pet.name) + '"><span class="pet-spark">✦</span><span class="pet-emoji" aria-hidden="true">' + pet.emoji + '</span><span class="pet-name">' + esc(pet.name) + '</span></button>';
+  }
+  async function downloadPaperFile(button) {
+    try { downloadBlob(await S.downloadPaperAttachment(button.dataset.id, button.dataset.fileId), button.dataset.filename || '文献附件'); }
+    catch (err) { toast('文献附件下载失败：' + err.message, 'error'); }
+  }
+  async function uploadPaperFiles(input) {
+    const paperId = input.dataset.id, kindSelect = document.getElementById(input.dataset.kindSelectId);
+    const kind = kindSelect ? kindSelect.value : 'other', files = Array.prototype.slice.call(input.files || []);
+    input.value = '';
+    if (!files.length) return;
+    let uploaded = 0, failed = [];
+    for (const file of files) {
+      try { await S.uploadPaperAttachment(paperId, file, kind); uploaded++; }
+      catch (err) { failed.push(file.name + '：' + err.message); }
+    }
+    try { await S.refresh(); } catch (_) {}
+    render();
+    if (failed.length) toast(uploaded ? '已上传 ' + uploaded + ' 个，失败 ' + failed.length + ' 个' : failed[0], 'error');
+    else toast('已上传 ' + uploaded + ' 个附件', 'success');
+  }
+  async function uploadProtocolFiles(input) {
+    const protocolId = input.dataset.id, files = Array.prototype.slice.call(input.files || []);
+    input.value = '';
+    if (!files.length) return;
+    let uploaded = 0, failed = [];
+    for (const file of files) {
+      try { await S.uploadProtocolAttachment(protocolId, file, 'other'); uploaded++; }
+      catch (err) { failed.push(file.name + '：' + err.message); }
+    }
+    try { await S.refresh(); } catch (_) {}
+    render();
+    if (failed.length) toast(uploaded ? '已上传 ' + uploaded + ' 个，失败 ' + failed.length + ' 个' : failed[0], 'error');
+    else toast('已上传 ' + uploaded + ' 个附件', 'success');
+  }
+  async function downloadProtocolFile(button) {
+    try { downloadBlob(await S.downloadProtocolAttachment(button.dataset.id, button.dataset.fileId), button.dataset.filename || 'Protocol附件'); }
+    catch (err) { toast('Protocol 附件下载失败：' + err.message, 'error'); }
+  }
+  function openPaperShare(paperId) {
+    const paper = S.find('papers', paperId), me = S.currentUser();
+    if (!paper || !me) return;
+    const recipients = S.list('members').filter(function (m) { return m.id !== me.id && m.status !== 'disabled'; });
+    if (!recipients.length) { toast('目前没有可分享的成员', 'error'); return; }
+    showModal('<form id="paper-share-form" data-paper-id="' + esc(paper.id) + '"><div class="modal-head"><h3>分享文献</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div><div class="modal-body"><p class="small muted">将文献「' + esc(paper.title) + '」及其 PDF、阅读笔记和报告分享给成员。</p><label class="field full"><span>分享给</span><select name="recipient_id" required>' + recipients.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.name) + ' · ' + esc(m.academic_role || m.role) + '</option>'; }).join('') + '</select></label></div><div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">发送</button></div></form>');
+  }
+  async function protocolAction(button, decision) {
+    button.disabled = true;
+    try { await S.decideProtocolAccess(button.dataset.id, decision); toast(decision === 'approve' ? '已记录审批' : '已拒绝申请', 'success'); render(); }
+    catch (err) { button.disabled = false; toast('审批失败：' + err.message, 'error'); }
+  }
   function moveTask(id, status) {
     const t = S.find('tasks', id);
     if (!t || t.status === status) return;
@@ -1801,6 +1963,11 @@
     if (a === 'close-sidebar') { closeSidebar(); return; }
     if (a === 'toggle-theme') { Theme.toggle(); return; }
     if (a === 'set-theme') { Theme.set(el.dataset.value); render(); return; }
+    if (a === 'set-skin') {
+      const skin = el.dataset.value; Theme.setSkin(skin);
+      S.setPreferences({ skin: skin }).then(function () { toast('个人风格已保存', 'success'); render(); }).catch(function (err) { toast('保存失败：' + err.message, 'error'); });
+      return;
+    }
     if (mailClick(a, el)) return;
     if (a === 'nav') { setView(el.dataset.view); return; }
     if (a === 'go-report') { goReport(); return; }
@@ -1813,6 +1980,49 @@
     }
     if (a === 'edit') { openForm(el.dataset.collection, el.dataset.id); return; }
     if (a === 'pick-experiment-files') { const input = document.getElementById(el.dataset.inputId); if (input) input.click(); return; }
+    if (a === 'pick-paper-file' || a === 'pick-protocol-file') { const input = document.getElementById(el.dataset.inputId); if (input) input.click(); return; }
+    if (a === 'download-paper-file') { downloadPaperFile(el); return; }
+    if (a === 'delete-paper-file') {
+      confirmDialog({ title: '移除这个文献附件？', body: '已分享给其他成员的文献附件也会一并移除。', okText: '移除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.removePaperAttachment(el.dataset.id, el.dataset.fileId).then(function () { return S.refresh(); }).then(function () { render(); toast('附件已移除', 'success'); }).catch(function (err) { toast('移除失败：' + err.message, 'error'); });
+      }); return;
+    }
+    if (a === 'share-paper') { openPaperShare(el.dataset.id); return; }
+    if (a === 'download-protocol-file') { downloadProtocolFile(el); return; }
+    if (a === 'delete-protocol-file') {
+      confirmDialog({ title: '移除这个 Protocol 附件？', okText: '移除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.removeProtocolAttachment(el.dataset.id, el.dataset.fileId).then(function () { return S.refresh(); }).then(function () { render(); toast('附件已移除', 'success'); }).catch(function (err) { toast('移除失败：' + err.message, 'error'); });
+      }); return;
+    }
+    if (a === 'download-protocol') {
+      S.downloadProtocol(el.dataset.id).then(function (blob) { downloadBlob(blob, (el.dataset.filename || 'Protocol') + '.txt'); }).catch(function (err) { toast('下载失败：' + err.message, 'error'); }); return;
+    }
+    if (a === 'request-protocol') {
+      S.requestProtocolAccess(el.dataset.id).then(function () { toast('下载申请已发送，需上传者与 PI 批准', 'success'); render(); }).catch(function (err) { toast('申请失败：' + err.message, 'error'); }); return;
+    }
+    if (a === 'protocol-approve') { protocolAction(el, 'approve'); return; }
+    if (a === 'protocol-deny') { protocolAction(el, 'deny'); return; }
+    if (a === 'wall-filter') { state.wallFilter = el.dataset.value; render(); return; }
+    if (a === 'wall-react') {
+      S.reactWallPost(el.dataset.id, el.dataset.emoji).then(function () { render(); }).catch(function (err) { toast('回应失败：' + err.message, 'error'); }); return;
+    }
+    if (a === 'wall-pick') {
+      const notes = Array.prototype.slice.call(document.querySelectorAll('.wall-note'));
+      if (notes.length) { const pick = notes[Math.floor(Math.random() * notes.length)]; pick.classList.add('wall-picked'); pick.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(function () { pick.classList.remove('wall-picked'); }, 1600); }
+      return;
+    }
+    if (a === 'wall-delete') {
+      confirmDialog({ title: '删除这张纸条？', body: '删除后课题组成员都无法再看到。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.removeAsync('wall_posts', el.dataset.id).then(function () { render(); toast('纸条已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      }); return;
+    }
+    if (a === 'pet-greet') {
+      const pet = PETS[S.preferences().pet] || PETS.otter;
+      toast(pet.lines[Math.floor(Math.random() * pet.lines.length)]); return;
+    }
     if (a === 'download-experiment-file') { downloadExperimentFile(el); return; }
     if (a === 'delete-experiment-file') {
       confirmDialog({ title: '移除这个附件？', body: '附件文件会从服务器删除，此操作不可撤销。', okText: '移除', danger: true }).then(function (ok) {
@@ -1986,6 +2196,20 @@
   document.addEventListener('submit', function (e) {
     const form = e.target;
     if (form.id === 'modal-form') { e.preventDefault(); submitForm(form); return; }
+    if (form.id === 'paper-share-form') {
+      e.preventDefault();
+      const paperId = form.dataset.paperId, recipientId = form.elements.recipient_id.value;
+      const button = form.querySelector('[type="submit"]'); if (button) { button.disabled = true; button.textContent = '发送中…'; }
+      S.sharePaper(paperId, recipientId).then(function () { closeModal(); render(); toast('文献及附件已分享', 'success'); }).catch(function (err) { if (button) { button.disabled = false; button.textContent = '发送'; } toast('分享失败：' + err.message, 'error'); });
+      return;
+    }
+    if (form.id === 'wall-form') {
+      e.preventDefault();
+      const content = String(form.elements.content.value || '').trim();
+      if (!content) { toast('请先写下纸条内容', 'error'); form.elements.content.focus(); return; }
+      S.createAsync('wall_posts', { content: content, category: form.elements.category.value, color: form.elements.color.value, anonymous: form.elements.anonymous.checked }).then(function () { form.reset(); render(); toast('纸条已贴上墙', 'success'); }).catch(function (err) { toast('发布失败：' + err.message, 'error'); });
+      return;
+    }
     if (form.id === 'milestone-form') {
       e.preventDefault();
       const title = val('ms-title').trim(), due = val('ms-due');
@@ -1998,6 +2222,8 @@
   document.addEventListener('change', function (e) {
     const t = e.target;
     if (t.classList.contains('experiment-file-input')) { uploadExperimentFiles(t); return; }
+    if (t.classList.contains('paper-file-input')) { uploadPaperFiles(t); return; }
+    if (t.classList.contains('protocol-file-input')) { uploadProtocolFiles(t); return; }
     if (t.id === 'user-select') { AuthAdapter.switchTo(t.value); toast('已切换为 ' + AuthAdapter.current().name); render(); return; }
     if (t.id === 'import-file') {
       const file = t.files && t.files[0];
@@ -2017,6 +2243,8 @@
       return;
     }
     if (t.dataset.action === 'notif-pref') { if (window.LabNotifications) window.LabNotifications.setPref(t.dataset.key, t.checked); return; }
+    if (t.dataset.action === 'pref-pet') { savePersonalPreferences({ pet: t.value }); return; }
+    if (t.dataset.prefKey) { const patch = {}; patch[t.dataset.prefKey] = t.checked; savePersonalPreferences(patch); return; }
     if (t.dataset.state && t.tagName === 'SELECT') { state[t.dataset.state] = t.value; render(); return; }
   });
   /* 搜索框：输入法组词期间不重绘，否则拼音会被打断 */
@@ -2064,7 +2292,7 @@
 
   /* 键盘快捷键：g + 字母跳转，n 新建，t 计时器，? 帮助 */
   let gPending = 0;
-  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', k: 'protocols', m: 'members', s: 'settings' };
+  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', k: 'protocols', w: 'wall', m: 'members', s: 'settings' };
   const NEW_FOR = { projects: 'projects', tasks: 'tasks', experiments: 'experiments', papers: 'papers', calendar: 'events', analyses: 'analyses', reviews: 'reviews', nudges: 'nudges' };
   function openShortcuts() {
     const mod = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';

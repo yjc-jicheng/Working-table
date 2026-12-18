@@ -2,7 +2,9 @@
 window.LabTheme = (function () {
   'use strict';
   const KEY = 'lab-workbench:theme';
+  const SKIN_KEY = 'lab-workbench:skin';
   const DEFAULT_MODE = 'dark';
+  const SKINS = ['classic', 'cosmic', 'sakura'];
   const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const listeners = [];
 
@@ -10,9 +12,13 @@ window.LabTheme = (function () {
     try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' || v === 'auto' ? v : DEFAULT_MODE; } catch (_) { return DEFAULT_MODE; }
   }
   function isDark() { const m = mode(); return m === 'dark' || (m === 'auto' && Boolean(media && media.matches)); }
+  function skin() {
+    try { const value = localStorage.getItem(SKIN_KEY); return SKINS.indexOf(value) >= 0 ? value : 'classic'; } catch (_) { return 'classic'; }
+  }
   function apply() {
     const dark = isDark();
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-skin', skin());
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', dark ? '#070706' : '#F2F0E9');
     listeners.forEach(function (fn) { try { fn(dark); } catch (_) {} });
@@ -22,6 +28,11 @@ window.LabTheme = (function () {
     apply();
   }
   function toggle() { set(isDark() ? 'light' : 'dark'); }
+  function setSkin(next) {
+    const value = SKINS.indexOf(next) >= 0 ? next : 'classic';
+    try { if (value === 'classic') localStorage.removeItem(SKIN_KEY); else localStorage.setItem(SKIN_KEY, value); } catch (_) { /* 无痕模式下仅本次生效 */ }
+    apply();
+  }
   function onChange(fn) { listeners.push(fn); }
 
   if (media) {
@@ -29,5 +40,5 @@ window.LabTheme = (function () {
     if (media.addEventListener) media.addEventListener('change', handler); else if (media.addListener) media.addListener(handler);
   }
   apply();
-  return { mode: mode, isDark: isDark, set: set, toggle: toggle, onChange: onChange };
+  return { mode: mode, isDark: isDark, set: set, toggle: toggle, skin: skin, setSkin: setSkin, onChange: onChange };
 })();

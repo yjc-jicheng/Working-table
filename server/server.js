@@ -44,7 +44,7 @@ try { pinyinPro = require('pinyin-pro'); } catch (_) {}
 
 const COLLECTIONS = new Set([
   'projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews',
-  'daily_logs', 'weekly_reports', 'protocols', 'nudges'
+  'daily_logs', 'weekly_reports', 'protocols', 'nudges', 'wall_posts'
 ]);
 const COLLECTION_ALIASES = { logs: 'daily_logs' };
 const ROLES = new Set(['pi', 'member']);
@@ -55,6 +55,12 @@ const ATTACHMENT_TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 };
+const PAPER_CATEGORIES = ['待整理', '方法学', '综述', '课题相关', '必读文献', '其他'];
+const WALL_CATEGORIES = ['科研脑洞', '实验翻车', '今日进度', '生活碎碎念'];
+const WALL_COLORS = ['rose', 'mint', 'lavender', 'butter', 'sky'];
+const SKINS = ['classic', 'cosmic', 'sakura'];
+const PETS = ['otter', 'capybara', 'axolotl', 'tardigrade', 'pufferfish', 'labmouse'];
+const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false };
 
 let db = null;
 let writeChain = Promise.resolve();
@@ -198,6 +204,7 @@ function publicUser(user) {
 function publicSelf(user) {
   const out = publicUser(user); if (!out) return out;
   out.lab_email = user.lab_email || ''; out.personal_email = user.personal_email || '';
+  out.preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
   out.email_notify_enabled = user.email_notify_enabled !== false;
   out.welcome_notice_pending = !user.welcome_notice_seen_at;
   out.unread_notifications = (db.mail_items || []).filter(m => m.user_id === user.id && !m.read_at).length;
@@ -276,8 +283,9 @@ function defaultDb() {
     // Kept as a compatibility alias for older exports. New code uses workspaces.
     workspace,
     users: [],
-    projects: [], tasks: [], papers: [], events: [], analyses: [], experiments: [],
+    projects: [], tasks: [], papers: [], paper_shares: [], events: [], analyses: [], experiments: [],
     daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [],
+    protocol_access_requests: [], wall_posts: [],
     sessions: {}, notification_subscriptions: [], notification_preferences: [],
     audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH, reasoningEffort: ENV_AI_REASONING } },
     mail_items: []
@@ -311,7 +319,7 @@ function normalizeDb() {
   db.workspaces = db.workspaces.map(w => Object.assign({}, blank.workspaces[0], w, { join_code: w.join_code || joinCode() }));
   db.workspace = db.workspaces[0];
   const fallbackWorkspaceId = db.workspaces[0].id;
-  for (const c of ['projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'daily_logs', 'weekly_reports', 'reviews', 'protocols', 'nudges']) {
+  for (const c of ['projects', 'tasks', 'papers', 'paper_shares', 'events', 'analyses', 'experiments', 'daily_logs', 'weekly_reports', 'reviews', 'protocols', 'nudges', 'protocol_access_requests', 'wall_posts']) {
     db[c] = Array.isArray(db[c]) ? db[c] : [];
     db[c].forEach(row => { row.workspace_id = row.workspace_id || fallbackWorkspaceId; });
   }
@@ -435,22 +443,56 @@ function workspaceRows(collection, user) {
   if (collection === 'nudges') rows = rows.filter(row => roleIsPI(user) || row.created_by === user.id || row.recipient_id === user.id);
   return rows;
 }
+function projectOwnerId(project) { return project && (project.lead_id || project.created_by) || ''; }
+function accessibleProject(user, projectId) {
+  if (!projectId) return null;
+  const workspace = activeWorkspace(user);
+  const project = db.projects.find(row => row.id === projectId && workspace && row.workspace_id === workspace.id);
+  return project && (roleIsPI(user) || projectOwnerId(project) === user.id) ? project : null;
+}
+function paperSharedWith(paperId, userId, workspaceId) {
+  return (db.paper_shares || []).some(row => row.paper_id === paperId && row.recipient_id === userId && row.workspace_id === workspaceId);
+}
 function canReadRow(user, collection, row) {
   if (roleIsPI(user)) return true;
-  if (collection === 'daily_logs') return row.author_id === user.id;
-  if (collection === 'tasks') return row.assignee_id === user.id || row.created_by === user.id;
-  if (collection === 'projects') return row.lead_id === user.id || row.created_by === user.id || true;
+  if (collection === 'daily_logs') {
+    const projectIds = (Array.isArray(row.project_ids) ? row.project_ids : []).concat(row.project_id ? [row.project_id] : []);
+    return row.author_id === user.id && projectIds.every(projectId => Boolean(accessibleProject(user, projectId)));
+  }
+  if (collection === 'projects') return projectOwnerId(row) === user.id;
+  if (collection === 'tasks') return row.project_id ? Boolean(accessibleProject(user, row.project_id)) : row.assignee_id === user.id || row.created_by === user.id;
+  if (collection === 'papers') {
+    if (paperSharedWith(row.id, user.id, row.workspace_id)) return true;
+    if (row.project_id) return Boolean(accessibleProject(user, row.project_id));
+    return row.created_by === user.id || row.owner_id === user.id;
+  }
+  if (collection === 'protocols') return (row.owner_id || row.created_by) === user.id;
   if (collection === 'nudges') return row.created_by === user.id || row.recipient_id === user.id;
-  return true;
+  if (collection === 'wall_posts') return true;
+  if (collection === 'experiments') {
+    if (row.project_id) return Boolean(accessibleProject(user, row.project_id));
+    if (row.task_id) {
+      const task = db.tasks.find(item => item.id === row.task_id && item.workspace_id === row.workspace_id);
+      if (task) return canReadRow(user, 'tasks', task);
+    }
+    return row.created_by === user.id;
+  }
+  if (['events', 'analyses'].includes(collection)) return row.project_id ? Boolean(accessibleProject(user, row.project_id)) : row.created_by === user.id;
+  if (['weekly_reports', 'reviews'].includes(collection)) return row.created_by === user.id || row.author_id === user.id;
+  return row.created_by === user.id;
 }
 function canWriteRow(user, collection, row) {
   if (roleIsPI(user)) return true;
-  if (collection === 'daily_logs') return !row || row.author_id === user.id;
-  if (collection === 'tasks') return !row || row.assignee_id === user.id || row.created_by === user.id;
-  if (collection === 'projects') return !row || row.lead_id === user.id || row.created_by === user.id;
-  if (collection === 'protocols') return roleIsPI(user);
-  if (collection === 'nudges') return roleIsPI(user) || !row || row.created_by === user.id || row.recipient_id === user.id;
-  return !row || row.created_by === user.id;
+  if (!row) return true;
+  if (!canReadRow(user, collection, row)) return false;
+  if (collection === 'daily_logs') return row.author_id === user.id;
+  if (collection === 'tasks') return row.assignee_id === user.id || row.created_by === user.id;
+  if (collection === 'projects') return projectOwnerId(row) === user.id;
+  if (collection === 'papers') return row.created_by === user.id || row.owner_id === user.id;
+  if (collection === 'protocols') return (row.owner_id || row.created_by) === user.id;
+  if (collection === 'wall_posts') return row.created_by === user.id;
+  if (collection === 'nudges') return row.created_by === user.id || row.recipient_id === user.id;
+  return row.created_by === user.id || row.author_id === user.id;
 }
 // partial=true 用于 PATCH：只规范化请求里实际带上的字段，避免把未提交的字段重置为默认值。
 function cleanItem(collection, body, user, partial) {
@@ -459,7 +501,7 @@ function cleanItem(collection, body, user, partial) {
   const allowed = {
     projects: ['title', 'kind', 'goal', 'start_date', 'deadline', 'progress', 'lead_id', 'milestones', 'notes'],
     tasks: ['title', 'project_id', 'assignee_id', 'priority', 'status', 'due_date', 'tags', 'completed_at'],
-    papers: ['title', 'authors', 'year', 'venue', 'tags', 'project_id', 'read_state', 'rating', 'note', 'url'],
+    papers: ['title', 'authors', 'year', 'venue', 'category', 'tags', 'project_id', 'read_state', 'rating', 'note', 'url'],
     events: ['title', 'date', 'type', 'project_id', 'reminder', 'done'],
     analyses: ['title', 'tool', 'dataset', 'script', 'result', 'project_id'],
     experiments: ['title', 'date', 'project_id', 'task_id', 'category', 'hypothesis', 'materials', 'procedure', 'observations', 'results', 'conclusion', 'next_steps'],
@@ -467,7 +509,8 @@ function cleanItem(collection, body, user, partial) {
     daily_logs: ['date', 'project_id', 'project_ids', 'content', 'hours', 'summary', 'applied'],
     weekly_reports: ['period', 'content', 'summary'],
     protocols: ['title', 'purpose', 'content', 'owner_id', 'status', 'version'],
-    nudges: ['recipient_id', 'task_id', 'project_id', 'message', 'due_date', 'priority', 'status', 'channels']
+    nudges: ['recipient_id', 'task_id', 'project_id', 'message', 'due_date', 'priority', 'status', 'channels'],
+    wall_posts: ['content', 'category', 'color', 'anonymous']
   }[collection] || [];
   for (const key of allowed) if (body[key] !== undefined) out[key] = body[key];
   if (collection === 'experiments') {
@@ -486,6 +529,12 @@ function cleanItem(collection, body, user, partial) {
     if (given('status')) out.status = ['todo', 'doing', 'done', 'delayed'].includes(out.status) ? out.status : 'todo';
     if (given('priority')) out.priority = ['高', '中', '低'].includes(out.priority) ? out.priority : '中';
   }
+  if (collection === 'papers') {
+    if (given('title')) out.title = safeText(out.title, 300);
+    if (given('category')) out.category = PAPER_CATEGORIES.includes(out.category) ? out.category : '其他';
+    if (given('note')) out.note = safeText(out.note, 20000);
+    if (given('tags')) out.tags = (Array.isArray(out.tags) ? out.tags : []).map(x => safeText(x, 80)).filter(Boolean).slice(0, 30);
+  }
   if (collection === 'daily_logs') {
     if (!partial) out.author_id = user.id;
     if (given('project_id')) out.project_id = out.project_id === 'auto' ? '' : safeText(out.project_id, 100);
@@ -503,6 +552,12 @@ function cleanItem(collection, body, user, partial) {
     if (given('status')) out.status = ['active', 'archived'].includes(out.status) ? out.status : 'active';
     if (given('version')) out.version = Math.max(1, Math.min(999, Number(out.version || 1)));
   }
+  if (collection === 'wall_posts') {
+    if (given('content')) out.content = safeText(out.content, 500);
+    if (given('category')) out.category = WALL_CATEGORIES.includes(out.category) ? out.category : '生活碎碎念';
+    if (given('color')) out.color = WALL_COLORS.includes(out.color) ? out.color : 'butter';
+    if (given('anonymous')) out.anonymous = bool(out.anonymous);
+  }
   if (collection === 'nudges') {
     if (given('recipient_id')) out.recipient_id = safeText(out.recipient_id, 100);
     if (given('task_id')) out.task_id = safeText(out.task_id, 100);
@@ -516,14 +571,25 @@ function cleanItem(collection, body, user, partial) {
   return out;
 }
 
-function experimentReferenceError(item, user) {
-  const workspaceId = activeWorkspace(user).id;
-  if (item.project_id && !db.projects.some(row => row.id === item.project_id && row.workspace_id === workspaceId)) return '关联项目不存在';
-  const task = item.task_id && db.tasks.find(row => row.id === item.task_id && row.workspace_id === workspaceId);
-  if (item.task_id && !task) return '关联任务不存在';
-  if (task && item.project_id && task.project_id && task.project_id !== item.project_id) return '关联任务不属于所选项目';
+function referenceError(collection, item, user, allowImplicitOwner = false) {
+  if (item.project_id && !accessibleProject(user, item.project_id)) return '关联项目不存在或无权访问';
+  const projectIds = Array.isArray(item.project_ids) ? item.project_ids : [];
+  for (const projectId of projectIds) {
+    if (!accessibleProject(user, projectId)) return '关联项目不存在或无权访问';
+  }
+  if (item.project_id && projectIds.length && !projectIds.includes(item.project_id)) return '日报关联课题不一致';
+  if (collection === 'tasks' && !roleIsPI(user) && item.project_id) {
+    const assignee = item.assignee_id || (allowImplicitOwner ? user.id : '');
+    if (assignee && assignee !== user.id) return '成员不能为其他人创建项目任务';
+  }
+  if (item.task_id) {
+    const task = db.tasks.find(row => row.id === item.task_id && row.workspace_id === activeWorkspace(user).id);
+    if (!task || !canReadRow(user, 'tasks', task)) return '关联任务不存在或无权访问';
+    if (item.project_id && task.project_id && task.project_id !== item.project_id) return '关联任务不属于所选项目';
+  }
   return '';
 }
+function experimentReferenceError(item, user) { return referenceError('experiments', item, user); }
 
 function attachmentFilename(req) {
   let filename = String(req.headers['x-file-name'] || '');
@@ -544,10 +610,64 @@ async function sendAttachment(res, experiment, attachment) {
     fs.createReadStream(file).pipe(res);
   } catch (_) { error(res, 404, '附件不存在', 'not_found'); }
 }
-function publicRow(collection, row) {
+function publicRow(collection, row, user) {
   const out = clone(row);
-  if (collection === 'experiments') out.attachments = (out.attachments || []).map(({ storage_key, ...attachment }) => attachment);
+  if (['experiments', 'papers', 'protocols'].includes(collection)) out.attachments = (out.attachments || []).map(({ storage_key, ...attachment }) => attachment);
+  if (collection === 'papers' && user && out.created_by !== user.id) {
+    const share = (db.paper_shares || []).filter(row => row.paper_id === out.id && row.recipient_id === user.id && row.workspace_id === out.workspace_id).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
+    const sender = share && db.users.find(row => row.id === share.sender_id && row.workspace_id === out.workspace_id);
+    if (sender) {
+      out.shared_by = sender.name; out.shared_at = share.created_at;
+      delete out.created_by; delete out.owner_id;
+      if (out.project_id && !accessibleProject(user, out.project_id)) delete out.project_id;
+    }
+  }
+  if (collection === 'wall_posts') {
+    const reactions = [];
+    for (const [emoji, users] of Object.entries(out.reactions || {})) {
+      reactions.push({ emoji, count: Array.isArray(users) ? users.length : 0, reacted: Array.isArray(users) && Boolean(user && users.includes(user.id)) });
+    }
+    out.reactions = reactions;
+    out.is_mine = Boolean(user && out.created_by === user.id);
+    out.display_author = out.anonymous ? '匿名成员' : (db.users.find(row => row.id === out.created_by && row.workspace_id === out.workspace_id) || {}).name || '成员';
+    if (out.anonymous) delete out.created_by;
+  }
   return out;
+}
+
+function protocolCatalog(user) {
+  const ws = activeWorkspace(user);
+  return db.protocols.filter(row => row.workspace_id === ws.id).map(row => {
+    const item = {
+      id: row.id, title: safeText(row.title, 160), purpose: safeText(row.purpose, 1000),
+      owner_id: row.owner_id || row.created_by || '',
+      owner_name: (db.users.find(member => member.id === (row.owner_id || row.created_by) && member.workspace_id === ws.id) || {}).name || '成员',
+      version: row.version || 1, created_at: row.created_at || '', updated_at: row.updated_at || ''
+    };
+    if (protocolDownloadAllowed(row, user)) item.attachments = (row.attachments || []).map(({ storage_key, ...attachment }) => attachment);
+    return item;
+  });
+}
+function visibleProtocolRequests(user) {
+  const ws = activeWorkspace(user);
+  return db.protocol_access_requests.filter(request => {
+    const protocol = db.protocols.find(row => row.id === request.protocol_id && row.workspace_id === ws.id);
+    return request.workspace_id === ws.id && (roleIsPI(user) || request.requester_id === user.id || protocol && (protocol.owner_id || protocol.created_by) === user.id);
+  }).map(request => {
+    const protocol = db.protocols.find(row => row.id === request.protocol_id && row.workspace_id === ws.id);
+    const requester = db.users.find(row => row.id === request.requester_id && row.workspace_id === ws.id);
+    return Object.assign({}, request, {
+      protocol_title: protocol && protocol.title || '',
+      owner_id: protocol && (protocol.owner_id || protocol.created_by) || '',
+      owner_name: protocol && (db.users.find(row => row.id === (protocol.owner_id || protocol.created_by) && row.workspace_id === ws.id) || {}).name || '',
+      requester_name: requester && requester.name || ''
+    });
+  });
+}
+function protocolDownloadAllowed(protocol, user) {
+  if (canReadRow(user, 'protocols', protocol)) return true;
+  return db.protocol_access_requests.some(request => request.protocol_id === protocol.id && request.workspace_id === protocol.workspace_id &&
+    request.requester_id === user.id && request.status === 'approved' && request.owner_approved_at && request.pi_approved_at);
 }
 
 async function aiChat(system, userPrompt) {
@@ -693,8 +813,8 @@ function sanitizeDailyResult(parsed, base, projects, tasks, totalHours) {
 
 async function summarizeDaily(body, user) {
   const aiConfig = effectiveAIConfig();
-  const projects = workspaceRows('projects', user);
-  const tasks = workspaceRows('tasks', user);
+  const projects = workspaceRows('projects', user).filter(row => canReadRow(user, 'projects', row));
+  const tasks = workspaceRows('tasks', user).filter(row => canReadRow(user, 'tasks', row));
   const base = fallbackDaily(body, user, projects, tasks);
   const selectedProjectId = body.projectId || 'auto';
   const prompt = JSON.stringify({
@@ -735,7 +855,7 @@ async function summarizeDaily(body, user) {
 async function summarizeWeekly(user, body) {
   const aiConfig = effectiveAIConfig();
   const cutoff = Date.now() - 7 * 86400000;
-  const logs = workspaceRows('daily_logs', user).filter(row => new Date(row.created_at || row.date).getTime() >= cutoff);
+  const logs = workspaceRows('daily_logs', user).filter(row => canReadRow(user, 'daily_logs', row) && new Date(row.created_at || row.date).getTime() >= cutoff);
   const fallback = { summary: `本周共记录 ${logs.length} 条日报，累计投入 ${logs.reduce((n, x) => n + Number(x.hours || 0), 0)} 小时。`, highlights: logs.slice(0, 5).map(x => x.content), blockers: [], nextSteps: ['继续按项目补充可量化结果，并在周报中确认下周目标。'], source: 'fallback', model: '服务端规则降级' };
   try {
     const text = await aiChat('你是科研周报助手，只返回 JSON：summary:string, highlights:string[], blockers:string[], nextSteps:string[]。用中文，基于真实日报归纳，不要编造。', JSON.stringify({ period: body.period || '', logs: logs.map(x => ({ date: x.date, content: x.content, hours: x.hours })) }));
@@ -882,32 +1002,38 @@ async function api(req, res, pathname, method, body, user) {
     await persist(); return json(res, 200, { ok: true, user: publicSelf(user) });
   }
 
-  if (parts[1] === 'experiments' && parts[2] && parts[3] === 'attachments') {
+  if (parts[0] === 'api' && ['experiments', 'papers', 'protocols'].includes(parts[1]) && parts[2] && parts[3] === 'attachments') {
+    const collection = parts[1];
     const workspaceId = activeWorkspace(user).id;
-    const experiment = db.experiments.find(row => row.id === parts[2] && row.workspace_id === workspaceId);
-    if (!experiment) return error(res, 404, '实验记录不存在', 'not_found');
-    experiment.attachments = Array.isArray(experiment.attachments) ? experiment.attachments : [];
+    const record = db[collection].find(row => row.id === parts[2] && row.workspace_id === workspaceId);
+    if (!record) return error(res, 404, '记录不存在', 'not_found');
+    record.attachments = Array.isArray(record.attachments) ? record.attachments : [];
     if (parts.length === 4 && method === 'POST') {
-      if (!canWriteRow(user, 'experiments', experiment)) return error(res, 403, '没有添加附件的权限', 'forbidden');
+      if (!canWriteRow(user, collection, record)) return error(res, 403, '没有添加附件的权限', 'forbidden');
       const filename = attachmentFilename(req);
       const ext = path.extname(filename).toLowerCase();
       if (!filename || !ATTACHMENT_TYPES[ext]) return error(res, 400, '仅支持 PDF、PNG、JPG、CSV、TSV、TXT、DOCX 和 XLSX 文件', 'unsupported_file_type');
+      const kind = safeText(req.headers['x-attachment-kind'], 20) || (collection === 'protocols' ? 'protocol' : 'other');
+      if (collection === 'papers' && !['pdf', 'note', 'report', 'other'].includes(kind)) return error(res, 400, '附件类型无效', 'invalid_attachment_kind');
+      if (collection === 'papers' && kind === 'pdf' && ext !== '.pdf') return error(res, 400, '文献正文附件需为 PDF', 'invalid_attachment_kind');
       const data = await readBinaryBody(req, MAX_ATTACHMENT_BYTES);
       if (!data.length) return error(res, 400, '附件内容为空', 'empty_file');
+      if (ext === '.pdf' && data.subarray(0, 5).toString('ascii') !== '%PDF-') return error(res, 400, 'PDF 文件格式无效', 'invalid_file');
+      if (['.docx', '.xlsx'].includes(ext) && data.subarray(0, 4).toString('hex') !== '504b0304') return error(res, 400, 'Office 文件格式无效', 'invalid_file');
       await fsp.mkdir(ATTACHMENT_DIR, { recursive: true });
       const storageKey = id('file') + ext;
       const filePath = path.join(ATTACHMENT_DIR, storageKey);
       await fsp.writeFile(filePath, data, { flag: 'wx', mode: 0o600 });
       const attachment = {
         id: id('att'), name: filename, size: data.length, content_type: ATTACHMENT_TYPES[ext],
-        storage_key: storageKey, uploaded_by: user.id, created_at: now()
+        storage_key: storageKey, uploaded_by: user.id, created_at: now(), kind
       };
-      experiment.attachments.push(attachment);
+      record.attachments.push(attachment);
       try {
-        addAudit(user, 'upload', 'experiment_attachment', attachment.id, { experiment_id: experiment.id, size: data.length });
+        addAudit(user, 'upload', collection + '_attachment', attachment.id, { record_id: record.id, size: data.length, kind });
         await persist();
       } catch (err) {
-        experiment.attachments = experiment.attachments.filter(row => row.id !== attachment.id);
+        record.attachments = record.attachments.filter(row => row.id !== attachment.id);
         await fsp.unlink(filePath).catch(() => {});
         throw err;
       }
@@ -915,16 +1041,17 @@ async function api(req, res, pathname, method, body, user) {
       return json(res, 201, { attachment: publicAttachment });
     }
     if (parts.length === 5) {
-      const attachment = experiment.attachments.find(row => row.id === parts[4]);
+      const attachment = record.attachments.find(row => row.id === parts[4]);
       if (!attachment) return error(res, 404, '附件不存在', 'not_found');
       if (method === 'GET') {
-        if (!canReadRow(user, 'experiments', experiment)) return error(res, 403, '没有查看权限', 'forbidden');
-        return sendAttachment(res, experiment, attachment);
+        const allowed = collection === 'protocols' ? protocolDownloadAllowed(record, user) : canReadRow(user, collection, record);
+        if (!allowed) return error(res, 403, collection === 'protocols' ? '下载需要上传者和 PI 均批准' : '没有查看权限', collection === 'protocols' ? 'approval_required' : 'forbidden');
+        return sendAttachment(res, record, attachment);
       }
       if (method === 'DELETE') {
-        if (!canWriteRow(user, 'experiments', experiment)) return error(res, 403, '没有删除附件的权限', 'forbidden');
-        experiment.attachments = experiment.attachments.filter(row => row.id !== attachment.id);
-        addAudit(user, 'delete', 'experiment_attachment', attachment.id, { experiment_id: experiment.id });
+        if (!canWriteRow(user, collection, record)) return error(res, 403, '没有删除附件的权限', 'forbidden');
+        record.attachments = record.attachments.filter(row => row.id !== attachment.id);
+        addAudit(user, 'delete', collection + '_attachment', attachment.id, { record_id: record.id });
         await persist();
         await fsp.unlink(path.join(ATTACHMENT_DIR, path.basename(attachment.storage_key || ''))).catch(() => {});
         return json(res, 200, { ok: true });
@@ -959,9 +1086,31 @@ async function api(req, res, pathname, method, body, user) {
     const workspace = activeWorkspace(user);
     const data = {};
     data.members = db.users.filter(u => u.workspace_id === workspace.id).map(publicMember);
-    for (const c of ['projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews', 'daily_logs', 'weekly_reports', 'protocols', 'nudges']) data[c] = workspaceRows(c, user).filter(row => canReadRow(user, c, row)).map(row => publicRow(c, row));
+    for (const c of ['projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews', 'daily_logs', 'weekly_reports', 'protocols', 'nudges', 'wall_posts']) data[c] = workspaceRows(c, user).filter(row => canReadRow(user, c, row)).map(row => publicRow(c, row, user));
+    data.protocol_catalog = protocolCatalog(user);
+    data.protocol_access_requests = visibleProtocolRequests(user);
     data.logs = data.daily_logs;
     return json(res, 200, { currentUser: publicSelf(user), workspace: publicWorkspace(workspace), data, settings: { ai: publicAIConfig() }, permissions: { isPI: roleIsPI(user) } });
+  }
+  if (pathname === '/api/me/preferences' && method === 'GET') return json(res, 200, { preferences: Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {}) });
+  if (pathname === '/api/me/preferences' && method === 'PATCH') {
+    const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
+    if (body.skin !== undefined) {
+      if (!SKINS.includes(body.skin)) return error(res, 400, '无效的工作台风格', 'invalid_preference');
+      preferences.skin = body.skin;
+    }
+    if (body.pet !== undefined) {
+      if (!PETS.includes(body.pet)) return error(res, 400, '无效的桌宠选择', 'invalid_preference');
+      preferences.pet = body.pet;
+    }
+    for (const key of ['petVisible', 'reducedMotion']) if (body[key] !== undefined) {
+      if (typeof body[key] !== 'boolean') return error(res, 400, '桌宠显示与动画设置必须为布尔值', 'invalid_preference');
+      preferences[key] = body[key];
+    }
+    user.preferences = preferences;
+    addAudit(user, 'update', 'preferences', user.id, { fields: Object.keys(body) });
+    await persist();
+    return json(res, 200, { preferences, user: publicSelf(user) });
   }
   if (pathname === '/api/members' && method === 'GET') return json(res, 200, { members: db.users.filter(u => u.workspace_id === activeWorkspace(user).id).map(publicUser) });
   if (parts[0] === 'api' && parts[1] === 'members' && parts[2] && method === 'PATCH') {
@@ -979,6 +1128,95 @@ async function api(req, res, pathname, method, body, user) {
     db.users[index].status = 'disabled'; addAudit(user, 'disable', 'user', parts[2], {}); await persist(); return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/protocols/catalog' && method === 'GET') return json(res, 200, { items: protocolCatalog(user) });
+  if (parts[0] === 'api' && parts[1] === 'protocols' && parts[2] && parts[3] === 'access-requests' && method === 'POST' && parts.length === 4) {
+    const workspaceId = activeWorkspace(user).id;
+    const protocol = db.protocols.find(row => row.id === parts[2] && row.workspace_id === workspaceId);
+    if (!protocol) return error(res, 404, 'Protocol 不存在', 'not_found');
+    if (roleIsPI(user) || (protocol.owner_id || protocol.created_by) === user.id) return error(res, 400, '你已可以下载此 Protocol', 'already_authorized');
+    const existing = db.protocol_access_requests.find(row => row.protocol_id === protocol.id && row.requester_id === user.id && row.workspace_id === workspaceId && ['pending', 'approved'].includes(row.status));
+    if (existing) return json(res, 200, { request: visibleProtocolRequests(user).find(row => row.id === existing.id) });
+    const accessRequest = {
+      id: id('pacc'), workspace_id: workspaceId, protocol_id: protocol.id, requester_id: user.id,
+      status: 'pending', owner_approved_at: null, pi_approved_at: null, created_at: now(), updated_at: now()
+    };
+    db.protocol_access_requests.unshift(accessRequest);
+    const ownerId = protocol.owner_id || protocol.created_by;
+    const owner = db.users.find(row => row.id === ownerId && row.workspace_id === workspaceId);
+    if (owner && owner.id !== user.id) addMailItem(owner, { type: 'protocol_access', title: 'Protocol 下载申请', body: user.name + ' 申请下载「' + safeText(protocol.title, 120) + '」', from: user.name, protocol_id: protocol.id, request_id: accessRequest.id });
+    for (const pi of db.users.filter(row => row.workspace_id === workspaceId && row.role === 'pi' && row.status !== 'disabled' && row.id !== user.id && row.id !== ownerId)) {
+      addMailItem(pi, { type: 'protocol_access', title: 'Protocol 下载申请待审批', body: user.name + ' 申请下载「' + safeText(protocol.title, 120) + '」', from: user.name, protocol_id: protocol.id, request_id: accessRequest.id });
+    }
+    addAudit(user, 'request_download', 'protocol', protocol.id, { request_id: accessRequest.id });
+    await persist();
+    return json(res, 201, { request: visibleProtocolRequests(user).find(row => row.id === accessRequest.id) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'protocol-access-requests' && parts[2] && method === 'PATCH' && parts.length === 3) {
+    const workspaceId = activeWorkspace(user).id;
+    const accessRequest = db.protocol_access_requests.find(row => row.id === parts[2] && row.workspace_id === workspaceId);
+    const protocol = accessRequest && db.protocols.find(row => row.id === accessRequest.protocol_id && row.workspace_id === workspaceId);
+    if (!accessRequest || !protocol) return error(res, 404, '申请不存在', 'not_found');
+    const ownerId = protocol.owner_id || protocol.created_by;
+    const isOwner = ownerId === user.id;
+    const isPI = roleIsPI(user);
+    if (!isOwner && !isPI) return error(res, 403, '只有上传者和 PI 可以审批此申请', 'forbidden');
+    if (accessRequest.status !== 'pending') return error(res, 409, '此申请已处理', 'request_resolved');
+    if (!['approve', 'deny'].includes(body.decision)) return error(res, 400, '请选择批准或拒绝', 'invalid_decision');
+    if (body.decision === 'deny') {
+      accessRequest.status = 'denied'; accessRequest.denied_by = user.id; accessRequest.resolved_at = now();
+    } else {
+      if (isOwner) accessRequest.owner_approved_at = now();
+      if (isPI) accessRequest.pi_approved_at = now();
+      if (isPI && isOwner) { accessRequest.owner_approved_at = now(); accessRequest.pi_approved_at = now(); }
+      if (accessRequest.owner_approved_at && accessRequest.pi_approved_at) { accessRequest.status = 'approved'; accessRequest.resolved_at = now(); }
+    }
+    accessRequest.updated_at = now();
+    const requester = db.users.find(row => row.id === accessRequest.requester_id && row.workspace_id === workspaceId);
+    if (requester) addMailItem(requester, { type: 'protocol_access', title: 'Protocol 下载申请进度', body: '「' + safeText(protocol.title, 120) + '」的申请已' + (body.decision === 'deny' ? '被拒绝' : '更新审批状态'), from: user.name, protocol_id: protocol.id, request_id: accessRequest.id });
+    addAudit(user, body.decision === 'approve' ? 'approve_download' : 'deny_download', 'protocol', protocol.id, { request_id: accessRequest.id });
+    await persist();
+    return json(res, 200, { request: visibleProtocolRequests(user).find(row => row.id === accessRequest.id) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'protocols' && parts[2] && parts[3] === 'download' && method === 'GET' && parts.length === 4) {
+    const workspaceId = activeWorkspace(user).id;
+    const protocol = db.protocols.find(row => row.id === parts[2] && row.workspace_id === workspaceId);
+    if (!protocol) return error(res, 404, 'Protocol 不存在', 'not_found');
+    if (!protocolDownloadAllowed(protocol, user)) return error(res, 403, '下载需要上传者和 PI 均批准', 'approval_required');
+    const title = safeText(protocol.title, 100).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') || 'Protocol';
+    const data = Buffer.from('标题：' + title + '\n用途：' + safeText(protocol.purpose, 1000) + '\n版本：' + (protocol.version || 1) + '\n\n' + safeText(protocol.content, 30000), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': data.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(title + '.txt')}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(data);
+  }
+  if (parts[0] === 'api' && parts[1] === 'papers' && parts[2] && parts[3] === 'shares' && method === 'POST' && parts.length === 4) {
+    const workspaceId = activeWorkspace(user).id;
+    const paper = db.papers.find(row => row.id === parts[2] && row.workspace_id === workspaceId);
+    if (!paper || !canReadRow(user, 'papers', paper)) return error(res, 404, '文献不存在', 'not_found');
+    const recipient = db.users.find(row => row.id === safeText(body.recipient_id, 100) && row.workspace_id === workspaceId && row.status !== 'disabled');
+    if (!recipient || recipient.id === user.id) return error(res, 400, '请选择同一课题组内的其他有效成员', 'invalid_recipient');
+    let share = db.paper_shares.find(row => row.paper_id === paper.id && row.recipient_id === recipient.id && row.workspace_id === workspaceId);
+    if (!share) {
+      share = { id: id('psh'), workspace_id: workspaceId, paper_id: paper.id, recipient_id: recipient.id, sender_id: user.id, created_at: now() };
+      db.paper_shares.unshift(share);
+    } else { share.sender_id = user.id; share.created_at = now(); }
+    addMailItem(recipient, { type: 'paper_share', title: '收到一篇文献分享', body: user.name + ' 分享了「' + safeText(paper.title, 200) + '」', from: user.name, paper_id: paper.id });
+    addAudit(user, 'share', 'paper', paper.id, { recipient_id: recipient.id, share_id: share.id });
+    await persist();
+    return json(res, 201, { share: { id: share.id, paper_id: paper.id, recipient_id: recipient.id, sender_id: user.id, created_at: share.created_at } });
+  }
+  if (parts[0] === 'api' && parts[1] === 'wall_posts' && parts[2] && parts[3] === 'reactions' && method === 'POST' && parts.length === 4) {
+    const post = db.wall_posts.find(row => row.id === parts[2] && row.workspace_id === activeWorkspace(user).id);
+    if (!post) return error(res, 404, '墙贴不存在', 'not_found');
+    const emoji = safeText(body.emoji, 8);
+    if (!['❤️', '😂', '👏', '🧪', '💡', '🌱'].includes(emoji)) return error(res, 400, '不支持此表情', 'invalid_reaction');
+    post.reactions = post.reactions && typeof post.reactions === 'object' ? post.reactions : {};
+    const users = Array.isArray(post.reactions[emoji]) ? post.reactions[emoji] : [];
+    post.reactions[emoji] = users.includes(user.id) ? users.filter(id => id !== user.id) : users.concat(user.id);
+    if (!post.reactions[emoji].length) delete post.reactions[emoji];
+    await persist();
+    const visiblePost = publicRow('wall_posts', post, user);
+    return json(res, 200, { item: visiblePost, post: visiblePost });
+  }
+
   if (pathname === '/api/ai/daily-summary' && method === 'POST') return json(res, 200, await summarizeDaily(body, user));
   if (pathname === '/api/ai/weekly-summary' && method === 'POST') return json(res, 200, await summarizeWeekly(user, body));
   if (pathname === '/api/ai/test' && method === 'POST') {
@@ -994,7 +1232,7 @@ async function api(req, res, pathname, method, body, user) {
   if (pathname === '/api/ai/daily-summary/apply' && method === 'POST') {
     const payload = body.payload || body; const result = body.result || {};
     const idem = safeText(body.idempotencyKey || '', 120);
-    if (idem && db.daily_logs.some(x => x.idempotency_key === idem)) return json(res, 200, { ok: true, duplicate: true });
+    if (idem && db.daily_logs.some(x => x.author_id === user.id && x.idempotency_key === idem)) return json(res, 200, { ok: true, duplicate: true });
     for (const update of Array.isArray(result.taskUpdates) ? result.taskUpdates : []) {
       const task = db.tasks.find(t => t.id === update.taskId && t.workspace_id === activeWorkspace(user).id);
       if (task && canWriteRow(user, 'tasks', task)) { task.status = ['todo', 'doing', 'done', 'delayed'].includes(update.to) ? update.to : task.status; task.completed_at = task.status === 'done' ? now() : null; }
@@ -1004,8 +1242,8 @@ async function api(req, res, pathname, method, body, user) {
       if (project && canWriteRow(user, 'projects', project)) project.progress = Math.max(0, Math.min(100, Number(project.progress || 0) + Number(progress.delta || 0)));
     }
     const wsId = activeWorkspace(user).id;
-    const validProgIds = Array.from(new Set((Array.isArray(result.progress) ? result.progress : []).map(p => safeText(p && p.projectId, 100)).filter(pid => pid && db.projects.some(pr => pr.id === pid && pr.workspace_id === wsId))));
-    const fallbackPid = payload.projectId && payload.projectId !== 'auto' && db.projects.some(pr => pr.id === payload.projectId && pr.workspace_id === wsId) ? payload.projectId : '';
+    const validProgIds = Array.from(new Set((Array.isArray(result.progress) ? result.progress : []).map(p => safeText(p && p.projectId, 100)).filter(pid => pid && accessibleProject(user, pid))));
+    const fallbackPid = payload.projectId && payload.projectId !== 'auto' && accessibleProject(user, payload.projectId) ? payload.projectId : '';
     const finalProjectIds = validProgIds.length ? validProgIds : (fallbackPid ? [fallbackPid] : []);
     const primaryProjectId = finalProjectIds[0] || '';
     const log = Object.assign(cleanItem('daily_logs', { date: payload.date, project_id: primaryProjectId, project_ids: finalProjectIds, content: payload.content, hours: payload.hours, summary: result, applied: true }, user), { id: id('log'), workspace_id: wsId, created_at: now(), idempotency_key: idem });
@@ -1047,10 +1285,14 @@ async function api(req, res, pathname, method, body, user) {
     let rows = workspaceRows(collection, user).filter(row => canReadRow(user, collection, row));
     for (const [key, value] of new URL(req.url, 'http://localhost').searchParams.entries()) if (key !== 'limit') rows = rows.filter(row => String(row[key] || '') === value);
     const limit = Math.min(500, Math.max(1, Number(new URL(req.url, 'http://localhost').searchParams.get('limit') || 500)));
-    return json(res, 200, { items: rows.slice(0, limit).map(row => publicRow(collection, row)) });
+    return json(res, 200, { items: rows.slice(0, limit).map(row => publicRow(collection, row, user)) });
+  }
+  if (method === 'GET' && parts.length === 3) {
+    const row = db[collection].find(item => item.id === parts[2] && item.workspace_id === activeWorkspace(user).id);
+    if (!row || !canReadRow(user, collection, row)) return error(res, 404, '记录不存在', 'not_found');
+    return json(res, 200, { item: publicRow(collection, row, user) });
   }
   if (method === 'POST' && parts.length === 2) {
-    if (collection === 'protocols' && !roleIsPI(user)) return error(res, 403, '只有 PI 可以发布或修改课题组 Protocol', 'forbidden');
     const item = cleanItem(collection, body, user); item.id = id(collection.slice(0, 3)); item.workspace_id = activeWorkspace(user).id; item.created_by = user.id; item.created_at = now();
     if (collection === 'experiments') {
       if (!item.title) return error(res, 400, '请填写实验记录名称', 'invalid_experiment');
@@ -1058,22 +1300,39 @@ async function api(req, res, pathname, method, body, user) {
       if (refError) return error(res, 400, refError, 'invalid_reference');
       item.attachments = [];
     }
-    if (collection === 'projects' && !item.lead_id) item.lead_id = user.id;
-    if (collection === 'tasks' && !item.assignee_id) item.assignee_id = user.id;
+    if (collection === 'projects') {
+      if (!roleIsPI(user) && item.lead_id && item.lead_id !== user.id) return error(res, 403, '成员只能创建自己的课题/项目', 'forbidden');
+      if (!item.lead_id || !roleIsPI(user)) item.lead_id = user.id;
+      const lead = db.users.find(row => row.id === item.lead_id && row.workspace_id === item.workspace_id && row.status !== 'disabled');
+      if (!lead) return error(res, 400, '请选择同一课题组内的有效项目负责人', 'invalid_lead');
+    }
+    if (collection === 'tasks') {
+      if (!roleIsPI(user) && item.assignee_id && item.assignee_id !== user.id) return error(res, 403, '成员只能为自己的项目创建任务', 'forbidden');
+      if (!item.assignee_id || !roleIsPI(user)) item.assignee_id = user.id;
+    }
     if (collection === 'daily_logs') item.author_id = user.id;
+    if (collection === 'papers') {
+      if (!item.title) return error(res, 400, '请填写文献标题', 'invalid_paper');
+      item.owner_id = user.id; item.category = item.category || '其他'; item.attachments = [];
+    }
     if (collection === 'protocols') {
       if (!item.title) return error(res, 400, '请填写 Protocol 标题', 'invalid_protocol');
-      item.owner_id = item.owner_id || user.id;
+      item.owner_id = user.id;
       item.status = item.status || 'active';
       item.version = Number(item.version || 1);
+      item.attachments = [];
+    }
+    if (collection === 'wall_posts') {
+      if (!item.content) return error(res, 400, '请写下墙贴内容', 'invalid_wall_post');
+      item.reactions = {};
     }
     if (collection === 'nudges') {
       const recipient = db.users.find(row => row.id === item.recipient_id && row.workspace_id === item.workspace_id && row.status !== 'disabled');
       if (!recipient) return error(res, 400, '请选择同一课题组内的有效成员', 'invalid_recipient');
       if (recipient.id === user.id) return error(res, 400, '催办对象不能是自己', 'invalid_recipient');
       if (!item.message) return error(res, 400, '请填写催办内容', 'invalid_nudge');
-      if (item.task_id && !db.tasks.some(row => row.id === item.task_id && row.workspace_id === item.workspace_id)) return error(res, 400, '关联任务不存在', 'invalid_reference');
-      if (item.project_id && !db.projects.some(row => row.id === item.project_id && row.workspace_id === item.workspace_id)) return error(res, 400, '关联项目不存在', 'invalid_reference');
+      const refError = referenceError(collection, item, user, true);
+      if (refError) return error(res, 400, refError, 'invalid_reference');
       item.status = 'open';
       item.channels = Array.from(new Set(['in_app'].concat(item.channels || [])));
       item.delivery = { in_app: 'queued', email: 'off', sms: item.channels.includes('sms') ? 'not_configured' : 'off' };
@@ -1087,20 +1346,31 @@ async function api(req, res, pathname, method, body, user) {
         if (!item.channels.includes('email')) item.channels.push('email');
       }
     }
-    db[collection].unshift(item); addAudit(user, 'create', collection, item.id, {}); await persist(); return json(res, 201, { item: publicRow(collection, item) });
+    if (['tasks', 'papers', 'events', 'analyses', 'daily_logs', 'experiments', 'nudges'].includes(collection)) {
+      const refError = referenceError(collection, item, user);
+      if (refError) return error(res, 400, refError, 'invalid_reference');
+    }
+    db[collection].unshift(item); addAudit(user, 'create', collection, item.id, {}); await persist(); return json(res, 201, { item: publicRow(collection, item, user) });
   }
   if ((method === 'PATCH' || method === 'PUT') && parts.length === 3) {
     const item = db[collection].find(row => row.id === parts[2] && row.workspace_id === activeWorkspace(user).id);
     if (!item) return error(res, 404, '记录不存在', 'not_found');
     if (!canWriteRow(user, collection, item)) return error(res, 403, '没有修改权限', 'forbidden');
     const patch = cleanItem(collection, body, user, true);
+    if (collection === 'projects' && !roleIsPI(user) && patch.lead_id !== undefined && patch.lead_id !== item.lead_id) return error(res, 403, '只有 PI 可以调整项目负责人', 'forbidden');
+    if (collection === 'projects' && roleIsPI(user) && patch.lead_id !== undefined && !db.users.some(row => row.id === patch.lead_id && row.workspace_id === item.workspace_id && row.status !== 'disabled')) return error(res, 400, '请选择同一课题组内的有效项目负责人', 'invalid_lead');
+    if (collection === 'tasks' && !roleIsPI(user) && patch.assignee_id !== undefined && patch.assignee_id !== user.id) return error(res, 403, '成员只能调整自己项目中的任务', 'forbidden');
     if (collection === 'experiments') {
       const candidate = Object.assign({}, item, patch);
       if (!candidate.title) return error(res, 400, '请填写实验记录名称', 'invalid_experiment');
       const refError = experimentReferenceError(candidate, user);
       if (refError) return error(res, 400, refError, 'invalid_reference');
     }
-    if (collection === 'protocols' && !roleIsPI(user)) return error(res, 403, '只有 PI 可以发布或修改课题组 Protocol', 'forbidden');
+    const referenceChanged = ['project_id', 'project_ids', 'task_id'].some(key => patch[key] !== undefined);
+    if (referenceChanged && ['tasks', 'papers', 'events', 'analyses', 'daily_logs', 'experiments', 'nudges'].includes(collection)) {
+      const refError = referenceError(collection, Object.assign({}, item, patch), user);
+      if (refError) return error(res, 400, refError, 'invalid_reference');
+    }
     if (collection === 'nudges' && !roleIsPI(user) && item.recipient_id === user.id) {
       const status = patch.status;
       for (const key of Object.keys(patch)) if (key !== 'status') delete patch[key];
@@ -1110,14 +1380,22 @@ async function api(req, res, pathname, method, body, user) {
       const recipient = db.users.find(row => row.id === patch.recipient_id && row.workspace_id === item.workspace_id && row.status !== 'disabled');
       if (!recipient) return error(res, 400, '请选择同一课题组内的有效成员', 'invalid_recipient');
     }
-    Object.assign(item, patch, { updated_at: now() }); addAudit(user, 'update', collection, item.id, { fields: Object.keys(body) }); await persist(); return json(res, 200, { item: publicRow(collection, item) });
+    Object.assign(item, patch, { updated_at: now() }); addAudit(user, 'update', collection, item.id, { fields: Object.keys(body) }); await persist(); return json(res, 200, { item: publicRow(collection, item, user) });
   }
   if (method === 'DELETE' && parts.length === 3) {
     const index = db[collection].findIndex(row => row.id === parts[2] && row.workspace_id === activeWorkspace(user).id);
     if (index < 0) return error(res, 404, '记录不存在', 'not_found');
     if (!canWriteRow(user, collection, db[collection][index])) return error(res, 403, '没有删除权限', 'forbidden');
     const removed = db[collection].splice(index, 1)[0]; addAudit(user, 'delete', collection, removed.id, {}); await persist();
-    if (collection === 'experiments') {
+    if (collection === 'papers') {
+      db.paper_shares = db.paper_shares.filter(row => row.paper_id !== removed.id);
+      await persist();
+    }
+    if (collection === 'protocols') {
+      db.protocol_access_requests = db.protocol_access_requests.filter(row => row.protocol_id !== removed.id);
+      await persist();
+    }
+    if (['experiments', 'papers', 'protocols'].includes(collection)) {
       for (const attachment of removed.attachments || []) await fsp.unlink(path.join(ATTACHMENT_DIR, path.basename(attachment.storage_key || ''))).catch(() => {});
     }
     return json(res, 200, { ok: true });
@@ -1214,7 +1492,7 @@ async function main() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       if (url.pathname.startsWith('/api/')) {
-        const binaryUpload = req.method === 'POST' && /^\/api\/experiments\/[^/]+\/attachments$/.test(url.pathname) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
+        const binaryUpload = req.method === 'POST' && /^\/api\/(?:experiments|papers|protocols)\/[^/]+\/attachments$/.test(url.pathname) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
         const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) && !binaryUpload ? await parseBody(req) : {};
         return await api(req, res, url.pathname, req.method, body, userFromRequest(req));
       }

@@ -6,13 +6,13 @@ window.LabStore = (function () {
   const KEY = 'lab-workbench:v1';
   const ONLINE = window.location.protocol !== 'file:' && !/[?&]demo=1(?:&|$)/.test(window.location.search);
   const API_BASE = window.LabConfig && window.LabConfig.apiBase ? window.LabConfig.apiBase.replace(/\/$/, '') : '';
-  const COLLECTIONS = ['members', 'projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'logs', 'daily_logs', 'weekly_reports', 'reviews', 'protocols', 'nudges'];
+  const COLLECTIONS = ['members', 'projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'logs', 'daily_logs', 'weekly_reports', 'reviews', 'protocols', 'nudges', 'wall_posts'];
   let state = null;
   let readyPromise = null;
   const errorListeners = [];
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  function emptyData() { return { members: [], projects: [], tasks: [], papers: [], events: [], analyses: [], experiments: [], logs: [], daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [] }; }
+  function emptyData() { return { members: [], projects: [], tasks: [], papers: [], events: [], analyses: [], experiments: [], logs: [], daily_logs: [], weekly_reports: [], reviews: [], protocols: [], protocol_catalog: [], protocol_access_requests: [], nudges: [], wall_posts: [] }; }
   /* 乐观写入失败时回滚本地状态，并通知界面给出提示。 */
   function onError(fn) { errorListeners.push(fn); }
   function reportError(err, context) {
@@ -28,7 +28,7 @@ window.LabStore = (function () {
     };
   }
   function freshOnline() {
-    return { currentUserId: null, authenticated: false, workspace: null, permissions: { isPI: false }, aiMode: 'http', aiConfig: { provider: '国模', baseUrl: '', chatPath: '/chat/completions', model: '', apiKey: '', configured: false }, data: emptyData() };
+    return { currentUserId: null, currentUser: null, authenticated: false, workspace: null, permissions: { isPI: false }, aiMode: 'http', aiConfig: { provider: '国模', baseUrl: '', chatPath: '/chat/completions', model: '', apiKey: '', configured: false }, data: emptyData() };
   }
   function saveDemo() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) { /* Private browsing can remain memory-only. */ }
@@ -62,8 +62,10 @@ window.LabStore = (function () {
     try {
       const me = await request('/api/auth/me');
       state.authenticated = true; state.currentUserId = me.user && me.user.id; state.workspace = me.workspace || null;
+      state.currentUser = me.user || null;
       const boot = await request('/api/bootstrap');
       state.currentUserId = boot.currentUser && boot.currentUser.id;
+      state.currentUser = boot.currentUser || state.currentUser;
       state.workspace = boot.workspace || state.workspace;
       state.permissions = boot.permissions || { isPI: false };
       state.aiConfig = Object.assign(state.aiConfig, boot.settings && boot.settings.ai || {});
@@ -100,7 +102,8 @@ window.LabStore = (function () {
     return isAuthenticated();
   }
   function members() { return state.data.members; }
-  function currentUser() { return state.data.members.find(m => m.id === state.currentUserId) || null; }
+  function currentUser() { return state.currentUser || state.data.members.find(m => m.id === state.currentUserId) || null; }
+  function preferences() { return Object.assign({ skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false }, currentUser() && currentUser().preferences || {}); }
   function member(id) { return state.data.members.find(m => m.id === id) || null; }
   function switchUser(id) { if (!ONLINE) { state.currentUserId = id; saveDemo(); } }
   function collectionName(collection) { return collection === 'logs' ? 'daily_logs' : collection; }
@@ -242,11 +245,109 @@ window.LabStore = (function () {
   async function saveNotificationSubscription(subscription) { return request('/api/notifications/subscriptions', { method: 'POST', body: { subscription: subscription } }); }
   async function notificationPreferences() { return request('/api/notifications/preferences'); }
   async function setNotificationPreferences(preferences) { return request('/api/notifications/preferences', { method: 'PATCH', body: preferences }); }
+  async function setPreferences(patch) {
+    if (!ONLINE) {
+      const user = currentUser();
+      if (user) user.preferences = Object.assign(preferences(), patch);
+      saveDemo(); return preferences();
+    }
+    const out = await request('/api/me/preferences', { method: 'PATCH', body: patch });
+    if (out.user) state.currentUser = out.user;
+    else if (out.preferences && state.currentUser) state.currentUser.preferences = out.preferences;
+    return preferences();
+  }
+  async function uploadLibraryAttachment(kind, recordId, file, attachmentKind) {
+    if (!ONLINE) throw new Error('附件上传需要联网工作台');
+    const res = await fetch(API_BASE + '/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Kind': attachmentKind || 'other' },
+      body: file
+    });
+    const out = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(out.message || ('上传失败（' + res.status + '）'));
+    return out.attachment;
+  }
+  async function downloadLibraryAttachment(kind, recordId, attachmentId) {
+    const res = await fetch(API_BASE + '/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId), { credentials: 'include' });
+    if (!res.ok) { const out = await res.json().catch(function () { return {}; }); throw new Error(out.message || ('下载失败（' + res.status + '）')); }
+    return res.blob();
+  }
+  async function removeLibraryAttachment(kind, recordId, attachmentId) {
+    return request('/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId), { method: 'DELETE' });
+  }
+  async function sharePaper(paperId, recipientId) {
+    if (!ONLINE) {
+      const paper = find('papers', paperId), target = member(recipientId);
+      if (!paper || !target) throw new Error('请选择有效成员');
+      paper.shared_with = Array.from(new Set((paper.shared_with || []).concat(recipientId))); saveDemo(); return { ok: true };
+    }
+    const out = await request('/api/papers/' + encodeURIComponent(paperId) + '/shares', { method: 'POST', body: { recipient_id: recipientId } });
+    await refresh(); return out;
+  }
+  async function requestProtocolAccess(protocolId) {
+    if (!ONLINE) {
+      const protocol = (state.data.protocol_catalog || []).find(function (item) { return item.id === protocolId; });
+      if (!protocol) throw new Error('Protocol 不存在');
+      const requestRow = { id: newId('request'), protocol_id: protocolId, owner_id: protocol.owner_id, requester_id: state.currentUserId, status: 'pending', created_at: new Date().toISOString() };
+      state.data.protocol_access_requests.unshift(requestRow); saveDemo(); return { request: requestRow };
+    }
+    const out = await request('/api/protocols/' + encodeURIComponent(protocolId) + '/access-requests', { method: 'POST', body: {} });
+    await refresh(); return out;
+  }
+  async function decideProtocolAccess(requestId, decision) {
+    if (!ONLINE) {
+      const row = (state.data.protocol_access_requests || []).find(function (item) { return item.id === requestId; });
+      if (!row) throw new Error('申请不存在');
+      if (decision === 'deny') row.status = 'denied';
+      else if (state.permissions.isPI) row.pi_approved_at = new Date().toISOString();
+      else row.owner_approved_at = new Date().toISOString();
+      if (row.owner_approved_at && row.pi_approved_at) row.status = 'approved';
+      saveDemo(); return { request: row };
+    }
+    const out = await request('/api/protocol-access-requests/' + encodeURIComponent(requestId), { method: 'PATCH', body: { decision: decision } });
+    await refresh(); return out;
+  }
+  async function downloadProtocol(protocolId) {
+    if (!ONLINE) {
+      const row = find('protocols', protocolId);
+      if (!row) throw new Error('当前演示数据中没有该 Protocol');
+      return new Blob([row.content || ''], { type: 'text/plain;charset=utf-8' });
+    }
+    const res = await fetch(API_BASE + '/api/protocols/' + encodeURIComponent(protocolId) + '/download', { credentials: 'include' });
+    if (!res.ok) { const out = await res.json().catch(function () { return {}; }); throw new Error(out.message || ('下载失败（' + res.status + '）')); }
+    return res.blob();
+  }
+  async function reactWallPost(postId, emoji) {
+    if (!ONLINE) {
+      const post = find('wall_posts', postId);
+      if (!post) throw new Error('纸条不存在');
+      post.reactions = Array.isArray(post.reactions) ? post.reactions : [];
+      const current = post.reactions.find(function (row) { return row.emoji === emoji; });
+      if (current) { current.count = Number(current.count || 0) + (current.reacted ? -1 : 1); current.reacted = !current.reacted; }
+      else post.reactions.push({ emoji: emoji, count: 1, reacted: true });
+      saveDemo(); return { post: post };
+    }
+    const out = await request('/api/wall_posts/' + encodeURIComponent(postId) + '/reactions', { method: 'POST', body: { emoji: emoji } });
+    const remote = out.post || out.item;
+    if (remote) {
+      const index = state.data.wall_posts.findIndex(function (post) { return post.id === postId; });
+      if (index >= 0) state.data.wall_posts[index] = remote;
+    }
+    return out;
+  }
 
   return {
-    init, data, getState, adapter, isOnline, isAuthenticated, workspace, can, members, member, currentUser, switchUser,
+    init, data, getState, adapter, isOnline, isAuthenticated, workspace, can, members, member, currentUser, preferences, setPreferences, switchUser,
     list, find, create, update, updateAsync, remove, removeAsync, aiMode, setAiMode, aiConfig, setAiConfig, reset, save,
     signIn, register, signOut, applyDailySummary, weeklySummary, createAsync, refresh, uploadAttachment, downloadAttachment, removeAttachment, saveNotificationSubscription, notificationPreferences, setNotificationPreferences,
+    uploadPaperAttachment: function (id, file, kind) { return uploadLibraryAttachment('papers', id, file, kind); },
+    downloadPaperAttachment: function (id, attachmentId) { return downloadLibraryAttachment('papers', id, attachmentId); },
+    removePaperAttachment: function (id, attachmentId) { return removeLibraryAttachment('papers', id, attachmentId); },
+    sharePaper, requestProtocolAccess, decideProtocolAccess, downloadProtocol,
+    uploadProtocolAttachment: function (id, file, kind) { return uploadLibraryAttachment('protocols', id, file, kind); },
+    downloadProtocolAttachment: function (id, attachmentId) { return downloadLibraryAttachment('protocols', id, attachmentId); },
+    removeProtocolAttachment: function (id, attachmentId) { return removeLibraryAttachment('protocols', id, attachmentId); },
+    reactWallPost,
     request, onError, setWorkspace, setWorkspaceName, exportData, importData
   };
 })();
