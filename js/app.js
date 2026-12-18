@@ -1964,8 +1964,7 @@
     if (a === 'toggle-theme') { Theme.toggle(); return; }
     if (a === 'set-theme') { Theme.set(el.dataset.value); render(); return; }
     if (a === 'set-skin') {
-      const skin = el.dataset.value; Theme.setSkin(skin);
-      S.setPreferences({ skin: skin }).then(function () { toast('个人风格已保存', 'success'); render(); }).catch(function (err) { toast('保存失败：' + err.message, 'error'); });
+      savePersonalPreferences({ skin: el.dataset.value });
       return;
     }
     if (mailClick(a, el)) return;

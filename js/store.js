@@ -268,11 +268,25 @@ window.LabStore = (function () {
     return out.attachment;
   }
   async function downloadLibraryAttachment(kind, recordId, attachmentId) {
+    if (!ONLINE) {
+      const collection = kind === 'papers' ? 'papers' : 'protocols';
+      const record = find(collection, recordId), attachment = record && (record.attachments || []).find(function (item) { return item.id === attachmentId; });
+      if (!attachment) throw new Error('附件不存在');
+      if (attachment.data) return new Blob([attachment.data], { type: attachment.content_type || 'application/octet-stream' });
+      throw new Error('演示模式没有保存此附件的文件内容');
+    }
     const res = await fetch(API_BASE + '/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId), { credentials: 'include' });
     if (!res.ok) { const out = await res.json().catch(function () { return {}; }); throw new Error(out.message || ('下载失败（' + res.status + '）')); }
     return res.blob();
   }
   async function removeLibraryAttachment(kind, recordId, attachmentId) {
+    if (!ONLINE) {
+      const collection = kind === 'papers' ? 'papers' : 'protocols';
+      const record = find(collection, recordId);
+      if (!record) throw new Error('记录不存在');
+      record.attachments = (record.attachments || []).filter(function (item) { return item.id !== attachmentId; });
+      saveDemo(); return { ok: true };
+    }
     return request('/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId), { method: 'DELETE' });
   }
   async function sharePaper(paperId, recipientId) {
@@ -321,7 +335,10 @@ window.LabStore = (function () {
     if (!ONLINE) {
       const post = find('wall_posts', postId);
       if (!post) throw new Error('纸条不存在');
-      post.reactions = Array.isArray(post.reactions) ? post.reactions : [];
+      if (!Array.isArray(post.reactions)) {
+        const legacy = post.reactions && typeof post.reactions === 'object' ? post.reactions : {};
+        post.reactions = Object.keys(legacy).map(function (key) { return { emoji: key, count: Array.isArray(legacy[key]) ? legacy[key].length : Number(legacy[key] || 0), reacted: false }; });
+      }
       const current = post.reactions.find(function (row) { return row.emoji === emoji; });
       if (current) { current.count = Number(current.count || 0) + (current.reacted ? -1 : 1); current.reacted = !current.reacted; }
       else post.reactions.push({ emoji: emoji, count: 1, reacted: true });
