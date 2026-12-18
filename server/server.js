@@ -13,6 +13,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
 const schools = require('../js/schools.js');
+const LabPet = require('../js/pet.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(__dirname, 'data');
@@ -60,7 +61,7 @@ const WALL_CATEGORIES = ['科研脑洞', '实验翻车', '今日进度', '生活
 const WALL_COLORS = ['rose', 'mint', 'lavender', 'butter', 'sky'];
 const SKINS = ['classic', 'cosmic', 'sakura'];
 const PETS = ['otter', 'capybara', 'axolotl', 'tardigrade', 'pufferfish', 'labmouse'];
-const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false };
+const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false, petPosition: null };
 
 let db = null;
 let writeChain = Promise.resolve();
@@ -204,11 +205,16 @@ function publicUser(user) {
 function publicSelf(user) {
   const out = publicUser(user); if (!out) return out;
   out.lab_email = user.lab_email || ''; out.personal_email = user.personal_email || '';
-  out.preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
+  out.preferences = selfPreferences(user);
   out.email_notify_enabled = user.email_notify_enabled !== false;
   out.welcome_notice_pending = !user.welcome_notice_seen_at;
   out.unread_notifications = (db.mail_items || []).filter(m => m.user_id === user.id && !m.read_at).length;
   return out;
+}
+function selfPreferences(user) {
+  const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user && user.preferences || {});
+  preferences.petState = LabPet.advance(preferences.petState);
+  return preferences;
 }
 function publicMember(user) { const out = publicUser(user); if (out) out.lab_email = user.lab_email || ''; return out; }
 function asciiSlug(value) {
@@ -1190,9 +1196,21 @@ async function api(req, res, pathname, method, body, user) {
     data.logs = data.daily_logs;
     return json(res, 200, { currentUser: publicSelf(user), workspace: publicWorkspace(workspace), data, settings: { ai: publicAIConfig() }, permissions: { isPI: roleIsPI(user) }, pending_protocol_approvals_count: pendingProtocolApprovalsCount(user) });
   }
-  if (pathname === '/api/me/preferences' && method === 'GET') return json(res, 200, { preferences: Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {}) });
+  if (pathname === '/api/me/pet/action' && method === 'POST') {
+    const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
+    try {
+      const petState = LabPet.apply(preferences.petState, safeText(body.action, 24), safeText(body.food, 24));
+      user.preferences = Object.assign(preferences, { petState });
+    } catch (err) {
+      return error(res, err.status || 400, err.message || '桌宠互动失败', err.code || 'pet_action_failed');
+    }
+    await persist();
+    return json(res, 200, { preferences: selfPreferences(user), user: publicSelf(user) });
+  }
+  if (pathname === '/api/me/preferences' && method === 'GET') return json(res, 200, { preferences: selfPreferences(user) });
   if (pathname === '/api/me/preferences' && method === 'PATCH') {
     const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
+    if (body.petState !== undefined) return error(res, 400, '宠物状态只能通过互动更新', 'invalid_preference');
     if (body.skin !== undefined) {
       if (!SKINS.includes(body.skin)) return error(res, 400, '无效的工作台风格', 'invalid_preference');
       preferences.skin = body.skin;
@@ -1205,10 +1223,18 @@ async function api(req, res, pathname, method, body, user) {
       if (typeof body[key] !== 'boolean') return error(res, 400, '桌宠显示与动画设置必须为布尔值', 'invalid_preference');
       preferences[key] = body[key];
     }
+    if (body.petPosition !== undefined) {
+      if (body.petPosition === null) preferences.petPosition = null;
+      else if (!body.petPosition || typeof body.petPosition !== 'object' || Array.isArray(body.petPosition) ||
+        !Number.isFinite(body.petPosition.x) || !Number.isFinite(body.petPosition.y) ||
+        body.petPosition.x < 0 || body.petPosition.x > 100 || body.petPosition.y < 0 || body.petPosition.y > 100) {
+        return error(res, 400, '桌宠位置需为 0–100 的屏幕比例', 'invalid_preference');
+      } else preferences.petPosition = { x: Math.round(body.petPosition.x), y: Math.round(body.petPosition.y) };
+    }
     user.preferences = preferences;
     addAudit(user, 'update', 'preferences', user.id, { fields: Object.keys(body) });
     await persist();
-    return json(res, 200, { preferences, user: publicSelf(user) });
+    return json(res, 200, { preferences: selfPreferences(user), user: publicSelf(user) });
   }
   if (pathname === '/api/members' && method === 'GET') return json(res, 200, { members: db.users.filter(u => u.workspace_id === activeWorkspace(user).id).map(publicUser) });
   if (parts[0] === 'api' && parts[1] === 'members' && parts[2] && method === 'PATCH') {

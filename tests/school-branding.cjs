@@ -201,6 +201,7 @@ async function main() {
       assertIco(status(await request(links['app-favicon-ico'].href), 200));
       assert.equal(status(await request(links['app-favicon'].href), 200).headers.get('content-type'), 'image/png');
       const text = response.bytes.toString('utf8');
+      assert(text.indexOf('js/pet.js') >= 0 && text.indexOf('js/pet.js') < text.indexOf('js/store.js'), 'shared pet rules must load before the store');
       for (const sensitive of [own.id, own.name, own.join_code]) assert(!text.includes(sensitive));
       const anonymousRedirect = status(await request('/index.html'), 302);
       const anonymous = status(await request(anonymousRedirect.headers.get('location')), 200);
@@ -212,6 +213,12 @@ async function main() {
     const head = status(await request(own.school_page, { method: 'HEAD', cookie: piCookie }), 200);
     assert.equal(head.bytes.length, 0);
     assert(Number(head.headers.get('content-length')) > 0);
+  });
+
+  await check('shared pet interaction rules are served as a public static script', async () => {
+    const script = status(await request('/js/pet.js'), 200);
+    assert.match(script.headers.get('content-type'), /javascript/);
+    assert(script.bytes.toString('utf8').includes('小鱼干'));
   });
 
   await check('joining inherits the group brand and cannot request PI privileges', async () => {

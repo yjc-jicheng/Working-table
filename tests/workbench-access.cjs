@@ -7,6 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+const LabPet = require('../js/pet.js');
 
 const sourceRoot = path.resolve(__dirname, '..');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -197,14 +198,48 @@ async function main() {
   });
 
   await check('personal skin and pet settings validate and persist per account', async () => {
-    assert.deepEqual(status(await request('/api/auth/me', { cookie: m1 }), 200).data.user.preferences, { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false });
+    const defaults = status(await request('/api/auth/me', { cookie: m1 }), 200).data.user.preferences;
+    assert.equal(defaults.skin, 'classic'); assert.equal(defaults.pet, 'otter');
+    assert.equal(defaults.petVisible, true); assert.equal(defaults.reducedMotion, false); assert.equal(defaults.petPosition, null);
+    assert.equal(defaults.petState.hunger, LabPet.initial.hunger);
+    assert.deepEqual(defaults.petState.inventory, LabPet.initial.inventory);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { skin: 'cosmic', pet: 'axolotl', petVisible: false, reducedMotion: true } }), 200);
     const me = status(await request('/api/auth/me', { cookie: m1 }), 200).data.user;
-    assert.deepEqual(me.preferences, { skin: 'cosmic', pet: 'axolotl', petVisible: false, reducedMotion: true });
-    assert.deepEqual(status(await request('/api/auth/me', { cookie: m2 }), 200).data.user.preferences, { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false });
+    assert.equal(me.preferences.skin, 'cosmic'); assert.equal(me.preferences.pet, 'axolotl');
+    assert.equal(me.preferences.petVisible, false); assert.equal(me.preferences.reducedMotion, true);
+    const memberTwoPreferences = status(await request('/api/auth/me', { cookie: m2 }), 200).data.user.preferences;
+    assert.equal(memberTwoPreferences.skin, 'classic'); assert.equal(memberTwoPreferences.pet, 'otter');
+    assert.equal(memberTwoPreferences.petVisible, true); assert.equal(memberTwoPreferences.petPosition, null);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { skin: 'unknown' } }), 400);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petVisible: 'false' } }), 400);
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petPosition: { x: 101, y: 20 } } }), 400);
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petState: { hunger: 100 } } }), 400);
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petPosition: { x: 24, y: 68 } } }), 200);
+    assert.deepEqual(status(await request('/api/me/preferences', { cookie: m1 }), 200).data.preferences.petPosition, { x: 24, y: 68 });
     assert.equal(status(await request('/api/me/preferences'), 401).status, 401);
+  });
+
+  await check('pet care, food inventory, daily reward, and position persist only for the current member', async () => {
+    const before = status(await request('/api/me/preferences', { cookie: m1 }), 200).data.preferences.petState;
+    const otherBefore = status(await request('/api/me/preferences', { cookie: m2 }), 200).data.preferences.petState;
+    status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'feed', food: 'unknown' } }), 400);
+    status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'invent-a-game' } }), 400);
+    const fed = status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'feed', food: 'fish' } }), 200).data.preferences.petState;
+    assert.equal(fed.inventory.fish, before.inventory.fish - 1);
+    assert.equal(fed.hunger, Math.min(100, before.hunger + LabPet.foods.fish.hunger));
+    assert.equal(status(await request('/api/me/preferences', { cookie: m1 }), 200).data.preferences.petState.inventory.fish, fed.inventory.fish);
+    const rewarded = status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'daily' } }), 200).data.preferences.petState;
+    assert.equal(rewarded.coins, fed.coins + 10);
+    assert.equal(rewarded.inventory.fish, fed.inventory.fish + 1);
+    status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'daily' } }), 409);
+    const bought = status(await request('/api/me/pet/action', { method: 'POST', cookie: m1, body: { action: 'buy', food: 'carrot' } }), 200).data.preferences.petState;
+    assert.equal(bought.coins, rewarded.coins - LabPet.foods.carrot.price);
+    assert.equal(bought.inventory.carrot, rewarded.inventory.carrot + 1);
+    const otherAfter = status(await request('/api/me/preferences', { cookie: m2 }), 200).data.preferences.petState;
+    assert.equal(otherAfter.hunger, otherBefore.hunger);
+    assert.deepEqual(otherAfter.inventory, otherBefore.inventory);
+    assert.equal(otherAfter.coins, otherBefore.coins);
+    assert.equal(status(await request('/api/me/pet/action', { method: 'POST', body: { action: 'pet' } }), 401).status, 401);
   });
 
   console.log('Passed ' + checks + ' workbench feature regression checks.');

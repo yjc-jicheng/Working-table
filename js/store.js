@@ -103,7 +103,11 @@ window.LabStore = (function () {
   }
   function members() { return state.data.members; }
   function currentUser() { return state.currentUser || state.data.members.find(m => m.id === state.currentUserId) || null; }
-  function preferences() { return Object.assign({ skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false }, currentUser() && currentUser().preferences || {}); }
+  function preferences() {
+    const result = Object.assign({ skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false, petPosition: null }, currentUser() && currentUser().preferences || {});
+    if (window.LabPet) result.petState = window.LabPet.advance(result.petState);
+    return result;
+  }
   function member(id) { return state.data.members.find(m => m.id === id) || null; }
   function switchUser(id) { if (!ONLINE) { state.currentUserId = id; saveDemo(); } }
   function collectionName(collection) { return collection === 'logs' ? 'daily_logs' : collection; }
@@ -256,6 +260,21 @@ window.LabStore = (function () {
     else if (out.preferences && state.currentUser) state.currentUser.preferences = out.preferences;
     return preferences();
   }
+  async function petAction(action, food) {
+    if (!ONLINE) {
+      const user = currentUser();
+      if (!user) throw new Error('请先选择一个演示成员');
+      const current = preferences();
+      const next = window.LabPet.apply(current.petState, action, food);
+      user.preferences = Object.assign({}, current, { petState: next });
+      saveDemo();
+      return { preferences: user.preferences, user: user };
+    }
+    const out = await request('/api/me/pet/action', { method: 'POST', body: { action: action, food: food || '' } });
+    if (out.user) state.currentUser = out.user;
+    else if (out.preferences && state.currentUser) state.currentUser.preferences = out.preferences;
+    return out;
+  }
   async function uploadLibraryAttachment(kind, recordId, file, attachmentKind) {
     if (!ONLINE) throw new Error('附件上传需要联网工作台');
     const res = await fetch(API_BASE + '/api/' + kind + '/' + encodeURIComponent(recordId) + '/attachments', {
@@ -354,7 +373,7 @@ window.LabStore = (function () {
   }
 
   return {
-    init, data, getState, adapter, isOnline, isAuthenticated, workspace, can, members, member, currentUser, preferences, setPreferences, switchUser,
+    init, data, getState, adapter, isOnline, isAuthenticated, workspace, can, members, member, currentUser, preferences, setPreferences, petAction, switchUser,
     list, find, create, update, updateAsync, remove, removeAsync, aiMode, setAiMode, aiConfig, setAiConfig, reset, save,
     signIn, register, signOut, applyDailySummary, weeklySummary, createAsync, refresh, uploadAttachment, downloadAttachment, removeAttachment, saveNotificationSubscription, notificationPreferences, setNotificationPreferences,
     uploadPaperAttachment: function (id, file, kind) { return uploadLibraryAttachment('papers', id, file, kind); },
