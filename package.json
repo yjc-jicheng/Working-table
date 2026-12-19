@@ -1,12 +1,12 @@
 {
   "name": "lab-workbench-mvp",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "description": "联网课题组工作台 MVP",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node tests/school-branding.cjs && node tests/workbench-access.cjs && node tests/pet-art.cjs",
-    "check": "node --check server/server.js && node --check js/pet.js && node --check js/pet-animals.js && node --check js/pet-people.js && node --check js/theme.js && node --check js/schools.js && node --check js/branding.js && node --check js/store.js && node --check js/ai.js && node --check js/fx.js && node --check js/timers.js && node --check js/charts.js && node --check js/auth-ui.js && node --check js/notifications.js && node --check js/app.js && node --check tests/pet-art.cjs",
+    "test": "node tests/school-branding.cjs && node tests/workbench-access.cjs && node tests/pet-art.cjs && node tests/endnote.cjs && node tests/resources.cjs && node tests/preview.cjs",
+    "check": "node -e \"const fs=require('node:fs'), cp=require('node:child_process'); for(const d of ['server','js','tests']) for(const f of fs.readdirSync(d)) if(/\\\\.c?js$/.test(f)) cp.execFileSync(process.execPath,['--check',d+'/'+f],{stdio:'inherit'})\"",
     "reset-data": "node -e \"require('fs').rmSync('server/data/lab-workbench.json',{force:true})\""
   },
   "engines": {

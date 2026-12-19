@@ -1,0 +1,28 @@
+.modal.en-modal { max-width: 790px; }
+.en-modal .modal-head, .en-modal .modal-foot { flex-shrink: 0; }
+.en-modal .modal-foot { align-items: center; flex-wrap: wrap; }
+.en-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 30%); gap: 14px; }
+.en-files, .en-controls, .en-summary, .en-pages { margin: 14px 0; }
+.en-modal input[type=file] { font: inherit; width: 100%; min-width: 0; color: var(--text-2); text-overflow: ellipsis; overflow: hidden; }
+.en-modal input::file-selector-button { color: var(--accent-ink); background: var(--accent-soft); border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; margin-right: 9px; cursor: pointer; }
+.en-help, #en-message, .en-summary, #en-count, .en-pages { color: var(--text-2); font-size: 12.5px; line-height: 1.65; }
+#en-message:not(:empty) { margin-top: 14px; padding: 8px 12px; background: var(--surface-2); border-radius: 9px; }
+#en-count { margin-right: auto; font-variant-numeric: tabular-nums; }
+.en-row, .en-summary, .en-row label, .en-summary label, .en-pages { display: flex; align-items: center; gap: 10px; }
+.en-summary, .en-row { justify-content: space-between; }
+.en-pages { justify-content: center; }
+.en-row { padding: 12px 0; border-top: 1px solid var(--border); }
+.en-row label { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+.en-row strong { font-weight: 580; }
+.en-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.en-row .badge { flex-shrink: 0; }
+.en-row .text-red, #en-message.text-red { color: var(--red-ink); }
+.en-row select.en-pdf { width: 176px; flex: 0 0 auto; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  .en-modal .modal-head, .en-modal .modal-foot, .en-modal .modal-body { padding: 14px; }
+  .en-controls { grid-template-columns: 1fr; }
+  .en-row, .en-summary { flex-wrap: wrap; gap: 7px; }
+  .en-row .en-pdf, .en-row .badge { margin-left: 26px; }
+  .en-row select.en-pdf { width: calc(100% - 26px); }
+  #en-count:not(:empty) { flex-basis: 100%; }
+}

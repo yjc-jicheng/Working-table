@@ -197,6 +197,44 @@ async function main() {
     status(await request('/api/wall_posts/' + wallPost.id, { method: 'PATCH', cookie: m2, body: { content: '他人改帖' } }), 403);
   });
 
+  await check('wall edits preserve anonymity, replies and reactions; PI moderates but cannot edit another author', async () => {
+    const path = '/api/wall_posts/' + wallPost.id;
+    const thread = '/api/wall/' + wallPost.id;
+    status(await request(path + '/reactions', { method: 'POST', cookie: m2, body: { emoji: '💡' } }), 200);
+    const reply = status(await request(thread + '/comment', { method: 'POST', cookie: m2, body: { content: '建议一', anonymous: true } }), 201).data.comment;
+    status(await request(thread + '/comment', { method: 'POST', cookie: m1, body: { content: '试试看', reply_to: reply.id } }), 201);
+    status(await request(thread + '/comment', { method: 'POST', cookie: m1, body: { content: '试试看', reply_to: 'missing' } }), 400);
+    status(await request(path, { method: 'PUT', cookie: piCookie, body: { content: '管理员不能代改' } }), 403);
+    status(await request(path, { method: 'PATCH', cookie: m1, body: { content: ' ', anonymous: true } }), 400);
+    status(await request(path, { method: 'PATCH', cookie: m1, body: { content: '更新', anonymous: false } }), 400);
+    const updated = status(await request(path, { method: 'PATCH', cookie: m1, body: { content: '更新' } }), 200).data.item;
+    assert(updated.edited_at && updated.is_mine && updated.anonymous);
+    assert.equal(updated.reactions[0].count, 1);
+    const other = status(await request('/api/bootstrap', { cookie: m3 }), 200).data.data.wall_posts.find(p => p.id === wallPost.id);
+    assert.equal(other.content, '更新');
+    assert.equal(other.comments[1].reply_to, reply.id);
+    assert(!other.comments[0].can_delete);
+    for (const value of [user1.id, user2.id, user1.name, user2.name]) assert(!JSON.stringify(other).includes(value));
+    assert.deepEqual(status(await request('/api/wall_posts?created_by=' + user1.id, { cookie: m3 }), 200).data.items, []);
+    status(await request(thread + '/comments/' + reply.id, { method: 'DELETE', cookie: m1 }), 403);
+    status(await request(thread + '/comments/' + reply.id, { method: 'DELETE', cookie: m2 }), 200);
+    const old = status(await request('/api/wall', { method: 'POST', cookie: m2, body: { content: '旧纸条', mood: 'idea' } }), 201).data.post;
+    assert.equal(status(await request('/api/wall_posts/' + old.id, { method: 'PATCH', cookie: m2, body: { content: '新点子' } }), 200).data.item.category, '科研脑洞');
+  });
+  await check('personal navigation and colors are ordered, restorable, and isolated', async () => {
+    const edit = (body, code) => request('/api/me/preferences', { method: 'PATCH', cookie: m2, body }).then(r => status(r, code).data.preferences);
+    const pins = ['wall', 'resources', 'papers'];
+    await edit({ pinnedViews: pins, accentColor: '#ee2200' }, 200);
+    for (const pinnedViews of [['projects', 'projects'], ['overview'], ['settings'], ['unknown'], false]) await edit({ pinnedViews }, 400);
+    await edit({ accentColor: 'not-a-color' }, 400);
+    const mine = status(await request('/api/auth/me', { cookie: m2 }), 200).data.user.preferences;
+    assert.deepEqual(mine.pinnedViews, pins);
+    assert.equal(mine.accentColor, '#ee2200');
+    assert.equal(status(await request('/api/auth/me', { cookie: m1 }), 200).data.user.preferences.pinnedViews, null);
+    assert.deepEqual((await edit({ pinnedViews: [] }, 200)).pinnedViews, []);
+    assert.equal((await edit({ pinnedViews: null, accentColor: null }, 200)).accentColor, null);
+  });
+
   await check('personal skin and pet settings validate and persist per account', async () => {
     const defaults = status(await request('/api/auth/me', { cookie: m1 }), 200).data.user.preferences;
     assert.equal(defaults.skin, 'classic'); assert.equal(defaults.pet, 'otter');

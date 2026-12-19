@@ -32,7 +32,33 @@ window.LabTheme = (function () {
     apply();
   }
   function toggle() { set(isDark() ? 'light' : 'dark'); }
-  function setSkin(next) {
+  function setAccent(color) {
+    const style = document.documentElement.style;
+    const props = ['accent', 'accent-solid', 'accent-solid-hover', 'accent-ink', 'accent-soft', 'pku', 'pku-soft', 'pku-ink', 'focus', 'sidebar', 'bg', 'chart-1'];
+    if (!/^#[0-9a-f]{6}$/i.test(color)) {
+      props.forEach(key => style.removeProperty('--' + key));
+      return;
+    }
+    // Use a darker variant for labels and white-on-color buttons, even for a pastel choice.
+    const rgb = color.slice(1).match(/../g).map(s => parseInt(s, 16));
+    function mix(factor, base = 0) {
+      return 'rgb(' + rgb.map(c => Math.round(base + (c - base) * factor)).join(',') + ')';
+    }
+    function lum(factor) {
+      return rgb.reduce((sum, c, i) => {
+        const x = c * factor / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    }
+    let strength = 1;
+    while (lum(strength) > .15) strength *= .92;
+    const ink = mix(strength), deep = mix(strength * .82);
+    const values = [ink, ink, deep, deep, mix(.12, 255), ink, mix(.13, 255), deep,
+      mix(.44, 255), mix(.12, 246), mix(.05, 252), ink];
+    props.forEach((key, i) => style.setProperty('--' + key, values[i]));
+  }
+  function setSkin(next, accentColor) {
+    setAccent(accentColor);
     const value = SKINS.indexOf(next) >= 0 ? next : 'classic';
     try { if (value === 'classic') localStorage.removeItem(SKIN_KEY); else localStorage.setItem(SKIN_KEY, value); } catch (_) { /* 无痕模式下仅本次生效 */ }
     apply();

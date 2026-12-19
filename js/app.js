@@ -28,7 +28,7 @@
     // A school-specific URL gives Safari a new page-icon cache key after branding changes.
     if (goToWorkspacePage(S.workspace())) return;
     const personal = S.preferences();
-    Theme.setSkin(personal.skin);
+    Theme.setSkin(personal.skin, personal.accentColor);
     document.documentElement.toggleAttribute('data-reduced-motion', Boolean(personal.reducedMotion));
 
   /* ---------- 认证适配器 ---------- */
@@ -41,6 +41,8 @@
 
   /* ---------- 图标 ---------- */
   const ICONS = {
+    library: '<path d="M4 4h4v16H4zM8 6h4v14H8zM14 5l4-1 4 15-4 1zM4 8h4M4 16h4"/>',
+    dots: '<path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.8"/>',
     home: '<path d="M3 10.6 12 3l9 7.6V21H14v-7h-4v7H3z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -269,7 +271,8 @@
       { id: 'mailbox', label: '通知与邮箱', icon: 'inbox' },
       { id: 'nudges', label: '互相催办', icon: 'bell' },
       { id: 'protocols', label: '个人 Protocol', icon: 'file' },
-      { id: 'wall', label: '课题组吐槽墙', icon: 'spark' }
+      { id: 'resources', label: '资料中心', icon: 'library' },
+      { id: 'wall', label: '吐槽与灵感墙', icon: 'spark' }
     ] },
     { group: '课题组', items: [
       { id: 'members', label: '成员与权限', icon: 'users' },
@@ -282,7 +285,7 @@
     experiments: ['研究管理', '实验记录'],
     papers: ['研究管理', '文献管理'], calendar: ['研究管理', '科研日历'],
     analyses: ['数据与复盘', '数据分析'], reviews: ['数据与复盘', '可视化复盘'],
-    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '个人 Protocol'], wall: ['协作', '课题组吐槽墙'],
+    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '个人 Protocol'], resources: ['协作', '资料中心'], wall: ['协作', '吐槽与灵感墙'],
     members: ['课题组', '成员与权限'], settings: ['课题组', '设置']
   };
   function viewFromHash() {
@@ -305,7 +308,7 @@
     paperCategory: '全部',
     paperQuery: '',
     paperSort: 'recent',
-    wallFilter: '全部',
+    wallFilter: '全部', moreOpen: false,
     experimentQuery: '',
     logScope: 'all',
     logLimit: 8,
@@ -341,15 +344,72 @@
     if (id === 'protocols') return pendingProtocolApprovals().length > 0;
     return false;
   }
+  const navById = new Map(NAV.flatMap(g => g.items).map(it => [it.id, it]));
+  const sidebar = window.LabSidebar;
+  function pinnedViews() {
+    const ids = S.preferences().pinnedViews;
+    return sidebar.valid(ids) ? ids : sidebar.defaults;
+  }
+  function navButton(id) {
+    const it = navById.get(id), active = state.view === id, count = navCount(id);
+    return '<button type="button" class="nav-item' + (active ? ' active' : '') + '" ' + (active ? 'aria-current="page" ' : '') +
+      'data-action="nav" data-view="' + id + '">' + icon(it.icon) + '<span>' + it.label + '</span>' +
+      (count ? '<span class="ni-count' + (navUrgent(id) ? ' is-urgent' : '') + '">' + count + '</span>' : '') + '</button>';
+  }
   function renderNav() {
-    document.getElementById('nav').innerHTML = NAV.map(function (g) {
-      return '<div class="nav-group"><div class="nav-group-title">' + g.group + '</div>' +
-        g.items.map(function (it) {
-          const c = navCount(it.id), active = state.view === it.id, urgent = navUrgent(it.id);
-          return '<button type="button" class="nav-item ' + (active ? 'active' : '') + '" ' + (active ? 'aria-current="page" ' : '') + 'data-action="nav" data-view="' + it.id + '">' + icon(it.icon) + '<span>' + it.label + '</span>' +
-            (c ? '<span class="ni-count' + (urgent ? ' is-urgent' : '') + '">' + c + '</span>' : '') + '</button>';
-        }).join('') + '</div>';
-    }).join('');
+    const pins = pinnedViews(), more = sidebar.ids.filter(id => !pins.includes(id));
+    const selected = more.includes(state.view);
+    const expand = more.length ? '<button type="button" data-action="nav-more" class="nav-item nav-more' +
+      (selected && !state.moreOpen ? ' active' : '') + '" aria-controls="nav-extras" aria-expanded="' + state.moreOpen + '">' + icon('dots') +
+      '<span>更多功能' + (selected && !state.moreOpen ? ' · ' + navById.get(state.view).label : '') + '</span>' +
+      (more.some(navUrgent) ? '<i class="nav-alert" aria-label="有待处理事项"></i>' : '') + icon('right', 14) + '</button>' +
+      '<div id="nav-extras"' + (state.moreOpen ? '' : ' hidden') + '>' + more.map(navButton).join('') + '</div>' : '';
+    document.getElementById('nav').innerHTML = '<div class="nav-group">' + navButton('overview') +
+      '<div class="nav-group-title nav-pin-head">常用<button type="button" class="nav-manage" data-action="nav-config">编辑</button></div>' +
+      pins.map(navButton).join('') + '</div><div class="nav-tools">' + expand + navButton('settings') + '</div>';
+  }
+  function customizeNav() {
+    let pins = pinnedViews().slice();
+    showModal('<form id="pin-form" class="modal-form"><div class="modal-head"><h3>自定义侧栏</h3>' +
+      iconBtn('close', '关闭', 'data-action="close-modal"') + '</div><div class="modal-body"><p class="small muted">总览和设置始终保留。移出的功能可以在「更多功能」中找到。</p><div id="pin-list"></div></div>' +
+      '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-pin="reset">恢复默认</button><span class="grow"></span>' +
+      '<button type="button" class="btn" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit">保存</button></div></form>');
+    const form = document.getElementById('pin-form'), list = form.querySelector('#pin-list');
+    function draw() {
+      const label = id => icon(navById.get(id).icon) + navById.get(id).label;
+      function move(id, action, text, disabled) {
+        return '<button type="button" class="pin-move" data-pin="' + action + '" data-key="' + id + '" aria-label="' + text + navById.get(id).label + '"' +
+          (disabled ? ' disabled' : '') + '>' + text + '</button>';
+      }
+      list.innerHTML = '<h4>常用 · ' + pins.length + '</h4>' + pins.map((id, i) => '<div class="pin-row"><span>' + label(id) + '</span>' +
+        move(id, 'up', '上移', !i) + move(id, 'down', '下移', i === pins.length - 1) + move(id, 'remove', '移出') + '</div>').join('') +
+        '<h4>更多功能</h4><div class="pin-choices">' + sidebar.ids.filter(id => !pins.includes(id)).map(id =>
+          '<button type="button" class="btn btn-sm" data-pin="add" data-key="' + id + '">' + icon('plus', 14) + navById.get(id).label + '</button>').join('') + '</div>';
+    }
+    draw();
+    form.addEventListener('click', e => {
+      const btn = e.target.closest('[data-pin]');
+      if (!btn) return;
+      const { pin, key } = btn.dataset, index = pins.indexOf(key);
+      if (pin === 'reset') pins = sidebar.defaults.slice();
+      else if (pin === 'add') pins.push(key);
+      else if (pin === 'remove') pins.splice(index, 1);
+      else pins.splice(index + (pin === 'up' ? -1 : 1), 0, pins.splice(index, 1)[0]);
+      draw();
+      const next = list.querySelector('[data-key="' + key + '"][data-pin="' + pin + '"]:enabled') || list.querySelector('[data-key="' + key + '"]:enabled');
+      if (next) next.focus();
+    });
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      try {
+        await S.setPreferences({ pinnedViews: pins });
+        state.moreOpen = false;
+        if (form.isConnected) closeModal();
+        closeSidebar(); renderNav(); toast('侧栏已保存', 'success');
+      } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+    };
   }
   function renderMemberSwitch() {
     const me = AuthAdapter.current();
@@ -735,6 +795,7 @@
     if (state.paperSort === 'year') list.sort(function (a, b) { return (Number(b.year) || 0) - (Number(a.year) || 0); });
     if (state.paperSort === 'rating') list.sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); });
     let html = sectionHead('文献管理', '分类管理文献、记录阅读笔记、关联项目与任务形成知识积累',
+      '<button type="button" class="btn btn-sm" data-action="endnote-import">' + icon('upload', 14) + '导入 EndNote</button>' +
       '<button type="button" class="btn btn-sm" data-action="export-papers" ' + (all.length ? '' : 'disabled') + '>' + icon('download', 14) + '导出 CSV</button>' + addBtn('papers', '添加文献')) +
       '<div class="toolbar">' + chips('paper-filter', ['全部', '待读', '略读', '精读'].map(function (f) {
         return { label: f, count: f === '全部' ? all.length : all.filter(function (p) { return p.read_state === f; }).length };
@@ -846,7 +907,7 @@
     const planned = inRange.length, done = inRange.filter(function (e) { return e.done; }).length;
     const unit = month ? '月' : '周', maxPerCell = month ? 3 : 20;
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-    let html = sectionHead('科研日历', '安排文献阅读、实验、写作等日程，按周 / 月查看计划与实际完成情况', addBtn('events', '新建日程')) +
+    let html = sectionHead('科研日历', '双击日期空白处新建日程，触屏轻点即可。点已有日程可编辑。', addBtn('events', '新建日程')) +
       '<div class="card"><div class="cal-bar"><div class="flex">' + iconBtn('left', '上一' + unit, 'data-action="cal-prev"') +
       '<button type="button" class="btn btn-sm" data-action="cal-today">' + (month ? '本月' : '本周') + '</button>' + iconBtn('right', '下一' + unit, 'data-action="cal-next"') +
       '<span class="cal-title">' + title + '</span></div>' +
@@ -856,8 +917,8 @@
       days.map(function (d, i) {
         const list = evs.filter(function (e) { return e.date === d; });
         const isToday = d === today(), outside = month && d.slice(0, 7) !== focusMonth;
-        return '<div class="cal-cell ' + (isToday ? 'today ' : '') + (outside ? 'outside' : '') + '"><div class="cc-head"><span class="cc-num"><span class="cc-wd">周' + weekdays[i % 7] + ' </span>' + (+d.slice(8, 10)) + (isToday ? '<em>今天</em>' : '') + '</span>' +
-          iconBtn('plus', fmt(d) + ' 新建日程', 'data-action="new" data-collection="events" data-date="' + d + '"', 'cc-add') + '</div>' +
+        return '<div class="cal-cell ' + (isToday ? 'today ' : '') + (outside ? 'outside' : '') + '" tabindex="0" role="group" data-calendar-date="' + d + '" aria-label="' + d + '，按回车新建日程"><div class="cc-head"><span class="cc-num"><span class="cc-wd">周' + weekdays[i % 7] + ' </span>' + (+d.slice(8, 10)) + (isToday ? '<em>今天</em>' : '') + '</span>' +
+          '</div>' +
           list.slice(0, maxPerCell).map(function (e) {
             const cls = 'cal-ev tone-' + eventTone(e.type) + (e.done ? ' done' : '');
             const label = (e.done ? '✓ ' : '') + esc(e.title);
@@ -1343,13 +1404,16 @@
     const colors = ['rose', 'mint', 'lavender', 'butter', 'sky'];
     const all = S.list('wall_posts').slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
     const posts = all.filter(function (post) { return state.wallFilter === '全部' || post.category === state.wallFilter; });
-    let html = sectionHead('课题组吐槽墙', '说说实验室里的小发现、卡住的时刻和今天的好消息。仅课题组登录成员可见。', '<button type="button" class="btn btn-sm" data-action="wall-pick">随机看看</button>');
-    html += '<form id="wall-form" class="wall-compose card"><div class="wall-compose-head"><div><h3>贴一张新纸条</h3><p class="small muted">每条都可以选实名或匿名。匿名显示不带作者姓名。</p></div><span class="wall-doodle">✦</span></div>' +
-      '<label class="field full"><span>写点什么</span><textarea name="content" rows="3" maxlength="400" required placeholder="比如：今天终于找到了那个总是跑偏的参数…"></textarea><small class="field-hint">最多 400 字</small></label>' +
-      '<div class="wall-compose-options"><label class="field"><span>心情</span><select name="category">' + categories.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></label>' +
+    const ideas = state.wallFilter === '科研脑洞';
+    let html = sectionHead(ideas ? '灵感墙' : '课题组吐槽墙', ideas ? '这里汇集了所有科研脑洞。贴出想法，邀请组员一起讨论。' : '记录日常，分享好消息，聊聊实验进展。仅组内可见。',
+      '<button type="button" class="btn btn-sm" data-action="wall-pick">随机看看</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="wall-filter" data-value="' + (ideas ? '全部' : '科研脑洞') + '">' + icon(ideas ? 'chat' : 'spark', 15) + (ideas ? '全部纸条' : '灵感墙') + '</button>');
+    html += '<form id="wall-form" class="wall-compose card"><div class="wall-compose-head"><div><h3>' + (ideas ? '分享一个灵感' : '贴一张新纸条') + '</h3><p class="small muted">每条都可以选实名或匿名。匿名显示不带作者姓名。</p></div><span class="wall-doodle">✦</span></div>' +
+      '<label class="field full"><span>写点什么</span><textarea name="content" rows="3" maxlength="400" required placeholder="' + (ideas ? '想研究什么问题？打算怎样验证？' : '比如：今天终于找到了那个总是跑偏的参数…') + '"></textarea><small class="field-hint">最多 400 字</small></label>' +
+      '<div class="wall-compose-options"><label class="field"><span>心情</span><select name="category">' + categories.map(function (c) { return '<option' + (c === state.wallFilter || (state.wallFilter === '全部' && c === '生活碎碎念') ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
       '<label class="field"><span>纸条颜色</span><select name="color">' + colors.map(function (c) { return '<option value="' + c + '">' + ({ rose: '樱花粉', mint: '薄荷绿', lavender: '薰衣草', butter: '奶油黄', sky: '晴空蓝' }[c]) + '</option>'; }).join('') + '</select></label>' +
       '<label class="wall-anon"><input type="checkbox" name="anonymous" checked><span>匿名发布</span></label><button class="btn btn-primary" type="submit">贴上墙</button></div></form>' +
-      '<div class="wall-filter-row">' + chips('wall-filter', ['全部'].concat(categories), state.wallFilter) + '<span class="small muted">' + posts.length + ' 张纸条</span></div>';
+      '<div class="wall-filter-row">' + chips('wall-filter', ['全部'].concat(categories).map(label => ({ label })), state.wallFilter) + '<span class="small muted">' + posts.length + ' 张纸条</span></div>';
     if (!posts.length) return html + '<div class="card wall-empty"><div class="wall-doodle">☁</div><strong>墙上还很空</strong><span class="small muted">写下第一张纸条，让今天留下点痕迹。</span></div>';
     html += '<div class="wall-grid">' + posts.map(function (post, index) {
       const reactions = arr(post.reactions), emojis = ['❤️', '😂', '👏', '🧪', '💡', '🌱'];
@@ -1357,8 +1421,7 @@
         const current = reactions.find(function (r) { return r.emoji === emoji; });
         return '<button type="button" class="wall-reaction ' + (current && current.reacted ? 'is-active' : '') + '" data-action="wall-react" data-id="' + esc(post.id) + '" data-emoji="' + emoji + '" aria-label="回应 ' + emoji + '">' + emoji + '<span>' + Number(current && current.count || 0) + '</span></button>';
       }).join('');
-      const remove = post.is_mine || S.can('manage') ? '<button type="button" class="wall-remove" data-action="wall-delete" data-id="' + esc(post.id) + '" aria-label="删除纸条">×</button>' : '';
-      return '<article class="wall-note wall-' + esc(post.color || 'butter') + '" style="--note-tilt:' + ((index % 3) - 1) * .7 + 'deg" data-row-id="' + esc(post.id) + '"><div class="wall-note-top"><span class="badge">' + esc(post.category || '生活碎碎念') + '</span>' + remove + '</div><p class="wall-note-content">' + esc(post.content || '') + '</p><div class="wall-note-meta"><span>— ' + esc(post.display_author || '匿名成员') + '</span><time>' + fmt(post.created_at) + '</time></div><div class="wall-reactions">' + buttons + '</div></article>';
+      return '<article class="wall-note wall-' + esc(post.color || 'butter') + '" style="--note-tilt:' + ((index % 3) - 1) * .7 + 'deg" data-row-id="' + esc(post.id) + '"><div class="wall-note-top"><span class="badge">' + esc(post.category || '生活碎碎念') + '</span>' + discussion.tools(post) + '</div><p class="wall-note-content">' + esc(post.content || '') + '</p><div class="wall-note-meta"><span>— ' + esc(post.display_author || '匿名成员') + '</span><time>' + fmt(post.created_at) + '</time></div><div class="wall-reactions">' + buttons + '</div>' + discussion.link(post) + '</article>';
     }).join('') + '</div>';
     return html;
   }
@@ -1398,12 +1461,14 @@
       '<li><strong>复盘统计</strong><span>上报记录、标签与任务完成情况会进入「可视化复盘」。</span></li></ol></div>' +
       '</div>' +
       '<div class="stack">' +
-      '<div class="card">' + sectionHead('外观', '暖色明场工作台；下面的风格选择仅影响你的账号') +
+      '<div class="card">' + sectionHead('外观与侧栏', '只影响你的账号', '<button class="btn btn-sm" type="button" data-action="nav-config">自定义侧栏</button>') +
       '<div class="skin-picker"><h4>个人风格</h4><p class="small muted">只影响你的账号，可在不同设备间同步。</p><div class="skin-grid">' + [
         { id: 'classic', title: '经典', text: '实验台的沉静青绿' },
         { id: 'cosmic', title: '星河', text: '深空蓝与紫色微光' },
         { id: 'sakura', title: '樱花', text: '柔和粉色与晨光' }
-      ].map(function (skin) { return '<button type="button" class="skin-card skin-' + skin.id + ' ' + (personalPrefs.skin === skin.id ? 'is-selected' : '') + '" data-action="set-skin" data-value="' + skin.id + '"><span class="skin-preview"><i></i><i></i><i></i></span><strong>' + skin.title + '</strong><small>' + skin.text + '</small>' + (personalPrefs.skin === skin.id ? '<span class="skin-current">使用中</span>' : '') + '</button>'; }).join('') + '</div></div>' + '</div>' +
+      ].map(function (skin) { return '<button type="button" class="skin-card skin-' + skin.id + ' ' + (!personalPrefs.accentColor && personalPrefs.skin === skin.id ? 'is-selected' : '') + '" data-action="set-skin" data-value="' + skin.id + '"><span class="skin-preview"><i></i><i></i><i></i></span><strong>' + skin.title + '</strong><small>' + skin.text + '</small>' + (!personalPrefs.accentColor && personalPrefs.skin === skin.id ? '<span class="skin-current">使用中</span>' : '') + '</button>'; }).join('') + '</div></div>' +
+      '<div class="accent-custom"><label><input type="color" id="accent-picker" value="' + esc(personalPrefs.accentColor || '#2a7b5f') + '">自定义主题色</label>' +
+      '<button type="button" class="btn btn-sm" data-action="accent-save">应用颜色</button></div></div>' +
       '<div class="card pet-settings">' + sectionHead('养一只桌宠', '点击头像换伙伴，金币和零食会保留。离开设置页就能看到它，按住拖动，轻点互动。') +
       petChoices(personalPrefs.pet) +
       '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在工作台显示桌宠</strong><small>只在你的工作台里出现</small></span></label>' +
@@ -1832,10 +1897,13 @@
   }
 
   /* ---------- 渲染 ---------- */
+  const helpers = { S, esc, toast, render, confirmDialog, showModal, closeModal, icon, iconBtn, fmt, chips, sectionHead };
+  const resources = window.LabResources.create(helpers);
+  const discussion = window.LabWall.create(helpers);
   const VIEWS = {
     overview: viewOverview, daily: viewDaily, projects: viewProjects, tasks: viewTasks,
     experiments: viewExperiments, papers: viewPapers, calendar: viewCalendar, analyses: viewAnalyses, reviews: viewReviews,
-    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, wall: viewWall, members: viewMembers, settings: viewSettings
+    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, wall: viewWall, resources: resources.view, members: viewMembers, settings: viewSettings
   };
   function render() {
     const root = document.getElementById('view');
@@ -1938,10 +2006,10 @@
   };
   function savePersonalPreferences(patch) {
     const previous = S.preferences();
-    if (patch.skin) Theme.setSkin(patch.skin);
+    if (patch.skin || patch.accentColor) Theme.setSkin(patch.skin || previous.skin, patch.accentColor);
     if (patch.reducedMotion !== undefined) document.documentElement.toggleAttribute('data-reduced-motion', Boolean(patch.reducedMotion));
     return S.setPreferences(patch).then(function () { render(); toast('个人设置已保存', 'success'); }).catch(function (err) {
-      Theme.setSkin(previous.skin); document.documentElement.toggleAttribute('data-reduced-motion', Boolean(previous.reducedMotion));
+      Theme.setSkin(previous.skin, previous.accentColor); document.documentElement.toggleAttribute('data-reduced-motion', Boolean(previous.reducedMotion));
       render(); toast('个人设置保存失败：' + err.message, 'error');
     });
   }
@@ -2240,6 +2308,17 @@
   }
 
   /* ---------- 事件 ---------- */
+  function addCalendarEvent(e) {
+    const cell = e.target.closest('[data-calendar-date]');
+    if (!cell || modalOpen() || e.target.closest('.cal-ev, .cal-more, button')) return;
+    if (e.type === 'keydown') {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+    } else if (e.type === 'click' && e.pointerType !== 'touch' && e.pointerType !== 'pen' &&
+      !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) && !(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
+    openForm('events', null, { date: cell.dataset.calendarDate });
+  }
+  ['dblclick', 'click', 'keydown'].forEach(type => document.addEventListener(type, addCalendarEvent));
   document.addEventListener('click', function (e) {
     const el = e.target.closest('[data-action]');
     if (!el) return;
@@ -2274,8 +2353,17 @@
       savePersonalPreferences({ petPosition: null });
       return;
     }
+    if (a === 'nav-config') { customizeNav(); return; }
+    if (a === 'nav-more') {
+      state.moreOpen = !state.moreOpen; renderNav();
+      document.querySelector('[data-action="nav-more"]').focus({ preventScroll: true });
+      return;
+    }
+    if (a === 'endnote-import') { window.LabEndNote.open({ S, esc, toast, render, closeModal, icon, showModal }); return; }
+    if (a.startsWith('res-')) { resources.click(el, e); return; }
+    if (a === 'accent-save') { savePersonalPreferences({ accentColor: document.getElementById('accent-picker').value }); return; }
     if (a === 'set-skin') {
-      savePersonalPreferences({ skin: el.dataset.value });
+      savePersonalPreferences({ skin: el.dataset.value, accentColor: null });
       return;
     }
     if (mailClick(a, el)) return;
@@ -2314,6 +2402,9 @@
     }
     if (a === 'protocol-approve') { protocolAction(el, 'approve'); return; }
     if (a === 'protocol-deny') { protocolAction(el, 'deny'); return; }
+    if (['wall-edit', 'wall-discuss', 'wall-reply', 'wall-remove-reply'].includes(a)) {
+      discussion.click(el).catch(err => toast(err.message, 'error')); return;
+    }
     if (a === 'wall-filter') { state.wallFilter = el.dataset.value; render(); return; }
     if (a === 'wall-react') {
       S.reactWallPost(el.dataset.id, el.dataset.emoji).then(function () { render(); }).catch(function (err) { toast('回应失败：' + err.message, 'error'); }); return;
@@ -2553,6 +2644,7 @@
   else if (petMotionMedia.addListener) petMotionMedia.addListener(repositionPet);
   document.addEventListener('submit', function (e) {
     const form = e.target;
+    if (form.id.startsWith('res-')) { e.preventDefault(); resources.submit(form, e); return; }
     if (form.id === 'modal-form') { e.preventDefault(); submitForm(form); return; }
     if (form.id === 'paper-share-form') {
       e.preventDefault();
@@ -2561,11 +2653,18 @@
       S.sharePaper(paperId, recipientId).then(function () { closeModal(); render(); toast('文献及附件已分享', 'success'); }).catch(function (err) { if (button) { button.disabled = false; button.textContent = '发送'; } toast('分享失败：' + err.message, 'error'); });
       return;
     }
+    if (form.id === 'wall-edit-form' || form.id === 'wall-comment-form') { e.preventDefault(); discussion.submit(form); return; }
     if (form.id === 'wall-form') {
       e.preventDefault();
-      const content = String(form.elements.content.value || '').trim();
-      if (!content) { toast('请先写下纸条内容', 'error'); form.elements.content.focus(); return; }
-      S.createAsync('wall_posts', { content: content, category: form.elements.category.value, color: form.elements.color.value, anonymous: form.elements.anonymous.checked }).then(function () { form.reset(); render(); toast('纸条已贴上墙', 'success'); }).catch(function (err) { toast('发布失败：' + err.message, 'error'); });
+      const content = form.elements.content.value.trim(), button = form.querySelector('[type=submit]');
+      if (!content || button.disabled) { form.elements.content.focus(); return; }
+      button.disabled = true;
+      const item = { content, category: form.elements.category.value, color: form.elements.color.value, anonymous: form.elements.anonymous.checked };
+      if (!S.isOnline()) Object.assign(item, { created_by: S.currentUser().id, created_at: new Date().toISOString(), display_author: item.anonymous ? '匿名成员' : S.currentUser().name });
+      S.createAsync('wall_posts', item).then(function () {
+        if (state.wallFilter !== '全部') state.wallFilter = item.category;
+        render(); toast('纸条已贴上墙', 'success');
+      }).catch(function (err) { button.disabled = false; toast('发布失败：' + err.message, 'error'); });
       return;
     }
     if (form.id === 'milestone-form') {
@@ -2579,10 +2678,11 @@
   });
   document.addEventListener('change', function (e) {
     const t = e.target;
+    if ((t.dataset.action || '').startsWith('res-') || t.id.startsWith('res-') || t.closest('[id^="res-"]')) { resources.change(t, e); return; }
     if (t.classList.contains('experiment-file-input')) { uploadExperimentFiles(t); return; }
     if (t.classList.contains('paper-file-input')) { uploadPaperFiles(t); return; }
     if (t.classList.contains('protocol-file-input')) { uploadProtocolFiles(t); return; }
-    if (t.id === 'user-select') { AuthAdapter.switchTo(t.value); toast('已切换为 ' + AuthAdapter.current().name); render(); return; }
+    if (t.id === 'user-select') { AuthAdapter.switchTo(t.value); const prefs = S.preferences(); Theme.setSkin(prefs.skin, prefs.accentColor); document.documentElement.toggleAttribute('data-reduced-motion', prefs.reducedMotion); state.moreOpen = false; toast('已切换为 ' + AuthAdapter.current().name); render(); return; }
     if (t.id === 'import-file') {
       const file = t.files && t.files[0];
       if (!file) return;
@@ -2617,9 +2717,6 @@
   document.addEventListener('input', function (e) {
     if (onSearchInput(e)) return;
     if (e.target.id === 'rf-content' || e.target.id === 'rf-date' || e.target.id === 'rf-hours' || e.target.id === 'rf-project') readReport();
-    if (e.target.id === 'wall-input') wall.content = e.target.value;
-    if (e.target.id === 'wall-alias') wall.alias = e.target.value;
-    if (e.target.dataset && e.target.dataset.wallReply) wall.replyText[e.target.dataset.wallReply] = e.target.value;
   });
   document.addEventListener('compositionend', function (e) { onSearchInput({ target: e.target, isComposing: false }); });
   document.addEventListener('keydown', function (e) {
@@ -2634,12 +2731,6 @@
         return;
       }
       if (e.key === 'Enter') { e.preventDefault(); runPalette(palette.index); }
-      return;
-    }
-    if (e.key === 'Enter' && !e.isComposing && e.target && e.target.dataset && e.target.dataset.wallReply) {
-      e.preventDefault();
-      const sendBtn = document.querySelector('[data-action="wall-send-comment"][data-id="' + e.target.dataset.wallReply + '"]');
-      if (sendBtn) sendBtn.click();
       return;
     }
     if (e.key === 'Escape') { if (modalOpen()) closeModal(); else closeSidebar(); return; }

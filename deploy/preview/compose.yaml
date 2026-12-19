@@ -1,0 +1,28 @@
+name: pfjilab-preview
+services:
+  converter:
+    build: .
+    image: pfjilab-preview:1.4.4
+    container_name: pfjilab-preview
+    restart: unless-stopped
+    networks: [preview]
+    init: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 96
+    healthcheck:
+      test: ["CMD", "python3", "-IBc", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+networks:
+  preview:
+    name: pfjilab-preview-net
+    internal: true

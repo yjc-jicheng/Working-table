@@ -21,6 +21,9 @@ const DATA_FILE = path.join(DATA_DIR, 'lab-workbench.json');
 const ATTACHMENT_DIR = path.join(DATA_DIR, 'attachments');
 const SCHOOL_ICON_KEY_FILE = path.join(DATA_DIR, 'school-icon-key');
 const PORT = Number(process.env.PORT || 9013);
+const sidebar = require('../js/sidebar.js');
+const resourcesApi = require('./resources.js');
+const previewAttachment = require('./preview.js')({ ATTACHMENT_DIR, error });
 const HOST = process.env.HOST || '0.0.0.0';
 const SESSION_DAYS = Number(process.env.SESSION_DAYS || 30);
 const MAX_BODY = 1024 * 1024 * 2;
@@ -61,7 +64,7 @@ const WALL_CATEGORIES = ['科研脑洞', '实验翻车', '今日进度', '生活
 const WALL_COLORS = ['rose', 'mint', 'lavender', 'butter', 'sky'];
 const SKINS = ['classic', 'cosmic', 'sakura'];
 const PETS = Object.keys(LabPet.characters);
-const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null };
+const DEFAULT_USER_PREFERENCES = { skin: 'classic', accentColor: null, pinnedViews: null, pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null };
 
 let db = null;
 let writeChain = Promise.resolve();
@@ -308,7 +311,7 @@ function defaultDb() {
     daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [],
     protocol_access_requests: [],
     sessions: {}, notification_subscriptions: [], notification_preferences: [],
-    protocol_requests: [],
+    protocol_requests: [], resources: [],
     audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH, reasoningEffort: ENV_AI_REASONING } },
     mail_items: []
   };
@@ -347,7 +350,7 @@ function normalizeDb() {
   }
   if (!Array.isArray(db.mail_items)) db.mail_items = [];
   if (!Array.isArray(db.protocol_requests)) db.protocol_requests = [];
-  if (!Array.isArray(db.wall_posts)) db.wall_posts = [];
+  if (!Array.isArray(db.resources)) db.resources = [];
   const piUser = (db.users || []).find(u => u.role === 'pi');
   db.projects.forEach(p => {
     if (!p.owner_id && (p.created_by || p.lead_id)) p.owner_id = p.created_by || p.lead_id;
@@ -446,7 +449,7 @@ function readBinaryBody(req, limit) {
       if (size > limit) { exceeded = true; chunks.length = 0; }
       else if (!exceeded) chunks.push(chunk);
     });
-    req.on('end', () => exceeded ? reject(Object.assign(new Error('附件不能超过 10 MB'), { status: 413 })) : resolve(Buffer.concat(chunks)));
+    req.on('end', () => exceeded ? reject(Object.assign(new Error('附件不能超过 ' + (limit / 1048576) + ' MB'), { status: 413 })) : resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -526,7 +529,7 @@ function canWriteRow(user, collection, row) {
   if (collection === 'projects') return projectOwnerId(row) === user.id;
   if (collection === 'papers') return row.created_by === user.id || row.owner_id === user.id;
   if (collection === 'protocols') return (row.owner_id || row.created_by) === user.id;
-  if (collection === 'wall_posts') return row.created_by === user.id;
+  if (collection === 'wall_posts') return (row.created_by || row.author_id) === user.id;
   if (collection === 'nudges') return row.created_by === user.id || row.recipient_id === user.id;
   return row.created_by === user.id || row.author_id === user.id;
 }
@@ -597,7 +600,7 @@ function cleanItem(collection, body, user, partial) {
     if (given('version')) out.version = Math.max(1, Math.min(999, Number(out.version || 1)));
   }
   if (collection === 'wall_posts') {
-    if (given('content')) out.content = safeText(out.content, 500);
+    if (given('content')) out.content = safeText(out.content, 2000);
     if (given('category')) out.category = WALL_CATEGORIES.includes(out.category) ? out.category : '生活碎碎念';
     if (given('color')) out.color = WALL_COLORS.includes(out.color) ? out.color : 'butter';
     if (given('anonymous')) out.anonymous = bool(out.anonymous);
@@ -681,6 +684,9 @@ function publicRow(collection, row, user) {
     delete out.author_id;
     delete out.created_by;
     delete out.author_name;
+    delete out.reaction_users;
+    out.comments = publicComments(row, user);
+    if (!out.category && row.mood === 'idea') out.category = '科研脑洞';
   }
   return out;
 }
@@ -699,6 +705,16 @@ function normalizeWallMood(m) {
   for (const [k, v] of Object.entries(WALL_MOOD_MAP)) if (s.includes(k)) return v;
   return 'daily';
 }
+function publicComments(post, user) {
+  return (Array.isArray(post.comments) ? post.comments : []).map(c => ({
+    id: c.id,
+    content: c.content, reply_to: c.reply_to || null,
+    anonymous: Boolean(c.anonymous),
+    display_name: c.anonymous ? (c.alias || '匿名研究员') : (c.author_name || '课题组成员'),
+    created_at: c.created_at,
+    can_delete: Boolean(user && (isPi(user) || c.author_id === user.id))
+  }));
+}
 function publicWallPost(post, user) {
   const reactions = {};
   const my_reactions = [];
@@ -709,14 +725,7 @@ function publicWallPost(post, user) {
     reactions[k] = Number(legacy[k] || 0) + uids.length;
     if (user && uids.includes(user.id)) my_reactions.push(k);
   }
-  const comments = (Array.isArray(post.comments) ? post.comments : []).map(c => ({
-    id: c.id,
-    content: c.content,
-    anonymous: Boolean(c.anonymous),
-    display_name: c.anonymous ? (c.alias || '匿名研究员') : (c.author_name || '课题组成员'),
-    created_at: c.created_at,
-    can_delete: Boolean(user && (isPi(user) || c.author_id === user.id))
-  }));
+  const comments = publicComments(post, user);
   return {
     id: post.id,
     content: post.content,
@@ -1075,6 +1084,10 @@ async function api(req, res, pathname, method, body, user) {
     return json(res, 200, { ok: true, stored, duplicate, results });
   }
   if (!user) return error(res, 401, '请先登录', 'unauthorized');
+  if (parts[1] === 'resources') {
+    return resourcesApi({ db, user, req, res, method, pathname, body, parts, workspaceId: activeWorkspace(user).id,
+      isPi, id, safeText, addAudit, persist, json, error, readBinaryBody, attachmentFilename, ATTACHMENT_DIR, sendAttachment, previewAttachment });
+  }
   if (pathname === '/api/notifications' && method === 'GET') {
     const items = db.mail_items.filter(m => m.user_id === user.id).slice(0, 200).map(({ html, user_id, workspace_id, ...rest }) => rest);
     return json(res, 200, { unreadCount: db.mail_items.filter(m => m.user_id === user.id && !m.read_at).length, labEmail: user.lab_email || '', personalEmail: user.personal_email || '', emailNotifyEnabled: user.email_notify_enabled !== false, welcomeNoticePending: !user.welcome_notice_seen_at, items });
@@ -1211,6 +1224,14 @@ async function api(req, res, pathname, method, body, user) {
   if (pathname === '/api/me/preferences' && method === 'PATCH') {
     const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
     if (body.petState !== undefined) return error(res, 400, '宠物状态只能通过互动更新', 'invalid_preference');
+    if (body.pinnedViews !== undefined) {
+      if (body.pinnedViews !== null && !sidebar.valid(body.pinnedViews)) return error(res, 400, '请检查侧栏选项', 'invalid_preference');
+      preferences.pinnedViews = body.pinnedViews;
+    }
+    if (body.accentColor !== undefined) {
+      if (body.accentColor !== null && (typeof body.accentColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(body.accentColor))) return error(res, 400, '请选择有效的主题色', 'invalid_preference');
+      preferences.accentColor = body.accentColor;
+    }
     if (body.skin !== undefined) {
       if (!SKINS.includes(body.skin)) return error(res, 400, '无效的工作台风格', 'invalid_preference');
       preferences.skin = body.skin;
@@ -1464,7 +1485,8 @@ async function api(req, res, pathname, method, body, user) {
     const anonymous = body.anonymous !== false && body.anonymous !== 'false';
     const alias = safeText(body.alias, 30) || (anonymous ? WALL_ALIASES[Math.floor(Math.random() * WALL_ALIASES.length)] : '');
     if (!Array.isArray(post.comments)) post.comments = [];
-    const c = { id: id('wcm'), content, anonymous, alias, author_id: user.id, author_name: user.name, created_at: now() };
+    if (body.reply_to && !post.comments.some(c => c.id === body.reply_to)) return error(res, 400, '回复的评论已不存在', 'invalid_reply');
+    const c = { id: id('wcm'), content, reply_to: body.reply_to || null, anonymous, alias, author_id: user.id, author_name: user.name, created_at: now() };
     post.comments.push(c);
     await persist();
     return json(res, 201, { ok: true, post: publicWallPost(post, user), comment: { id: c.id, content: c.content, anonymous: c.anonymous, display_name: c.anonymous ? c.alias : c.author_name, created_at: c.created_at, can_delete: true } });
@@ -1496,7 +1518,12 @@ async function api(req, res, pathname, method, body, user) {
   if (!COLLECTIONS.has(collection)) return error(res, 404, '接口不存在', 'not_found');
   if (method === 'GET' && parts.length === 2) {
     let rows = workspaceRows(collection, user).filter(row => canReadRow(user, collection, row));
-    for (const [key, value] of new URL(req.url, 'http://localhost').searchParams.entries()) if (key !== 'limit') rows = rows.filter(row => String(row[key] || '') === value);
+    // Filter wall posts only by fields visible to group members.
+    for (const [key, value] of new URL(req.url, 'http://localhost').searchParams.entries()) {
+      if (key === 'limit') continue;
+      if (collection === 'wall_posts' && !['id', 'category', 'color'].includes(key)) return json(res, 200, { items: [] });
+      rows = rows.filter(row => String(row[key] || '') === value);
+    }
     const limit = Math.min(500, Math.max(1, Number(new URL(req.url, 'http://localhost').searchParams.get('limit') || 500)));
     return json(res, 200, { items: rows.slice(0, limit).map(row => publicRow(collection, row, user)) });
   }
@@ -1570,6 +1597,12 @@ async function api(req, res, pathname, method, body, user) {
     if (!item) return error(res, 404, '记录不存在', 'not_found');
     if (!canWriteRow(user, collection, item)) return error(res, 403, '没有修改权限', 'forbidden');
     const patch = cleanItem(collection, body, user, true);
+    if (collection === 'wall_posts') {
+      if ((item.created_by || item.author_id) !== user.id) return error(res, 403, '仅作者可以编辑纸条', 'forbidden');
+      if (body.anonymous !== undefined && body.anonymous !== item.anonymous) return error(res, 400, '发布后不能改变署名方式', 'invalid_wall_post');
+      if (!patch.content || typeof body.content !== 'string' || body.content.trim().length > 2000) return error(res, 400, '纸条内容须为 1 至 2000 字', 'invalid_wall_post');
+      patch.edited_at = now();
+    }
     if (collection === 'projects' && !roleIsPI(user) && patch.lead_id !== undefined && patch.lead_id !== item.lead_id) return error(res, 403, '只有 PI 可以调整项目负责人', 'forbidden');
     if (collection === 'projects' && roleIsPI(user) && patch.lead_id !== undefined && !db.users.some(row => row.id === patch.lead_id && row.workspace_id === item.workspace_id && row.status !== 'disabled')) return error(res, 400, '请选择同一课题组内的有效项目负责人', 'invalid_lead');
     if (collection === 'tasks' && !roleIsPI(user) && patch.assignee_id !== undefined && patch.assignee_id !== user.id) return error(res, 403, '成员只能调整自己项目中的任务', 'forbidden');
@@ -1683,7 +1716,7 @@ async function staticFile(req, res, pathname) {
   const file = path.resolve(ROOT, '.' + clean);
   const relative = path.relative(ROOT, file);
   const parts = relative.split(path.sep);
-  const publicFile = ['index.html', 'styles.css', 'favicon.svg', 'sw.js'].includes(relative) ||
+  const publicFile = ['index.html', 'styles.css', 'js/resources.css', 'js/endnote.css', 'favicon.svg', 'sw.js'].includes(relative) ||
     SCHOOL_LOGO_PATHS.has('/' + relative.split(path.sep).join('/')) ||
     SCHOOL_ICO_PATHS.has('/' + relative.split(path.sep).join('/')) ||
     (parts.length === 2 && parts[0] === 'js' && path.extname(relative).toLowerCase() === '.js' && !parts.some(part => part.startsWith('.')));
@@ -1705,7 +1738,7 @@ async function main() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       if (url.pathname.startsWith('/api/')) {
-        const binaryUpload = req.method === 'POST' && /^\/api\/(?:experiments|papers|protocols)\/[^/]+\/attachments$/.test(url.pathname) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
+        const binaryUpload = req.method === 'POST' && /^\/api\/(?:experiments|papers|protocols|resources)\/[^/]+\/attachments$/.test(url.pathname) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
         const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) && !binaryUpload ? await parseBody(req) : {};
         return await api(req, res, url.pathname, req.method, body, userFromRequest(req));
       }
