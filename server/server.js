@@ -60,8 +60,8 @@ const PAPER_CATEGORIES = ['待整理', '方法学', '综述', '课题相关', '�
 const WALL_CATEGORIES = ['科研脑洞', '实验翻车', '今日进度', '生活碎碎念'];
 const WALL_COLORS = ['rose', 'mint', 'lavender', 'butter', 'sky'];
 const SKINS = ['classic', 'cosmic', 'sakura'];
-const PETS = ['otter', 'capybara', 'axolotl', 'tardigrade', 'pufferfish', 'labmouse'];
-const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false, petPosition: null };
+const PETS = Object.keys(LabPet.characters);
+const DEFAULT_USER_PREFERENCES = { skin: 'classic', pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null };
 
 let db = null;
 let writeChain = Promise.resolve();
@@ -1219,7 +1219,7 @@ async function api(req, res, pathname, method, body, user) {
       if (!PETS.includes(body.pet)) return error(res, 400, '无效的桌宠选择', 'invalid_preference');
       preferences.pet = body.pet;
     }
-    for (const key of ['petVisible', 'reducedMotion']) if (body[key] !== undefined) {
+    for (const key of ['petVisible', 'petWander', 'reducedMotion']) if (body[key] !== undefined) {
       if (typeof body[key] !== 'boolean') return error(res, 400, '桌宠显示与动画设置必须为布尔值', 'invalid_preference');
       preferences[key] = body[key];
     }

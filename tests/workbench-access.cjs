@@ -200,16 +200,22 @@ async function main() {
   await check('personal skin and pet settings validate and persist per account', async () => {
     const defaults = status(await request('/api/auth/me', { cookie: m1 }), 200).data.user.preferences;
     assert.equal(defaults.skin, 'classic'); assert.equal(defaults.pet, 'otter');
-    assert.equal(defaults.petVisible, true); assert.equal(defaults.reducedMotion, false); assert.equal(defaults.petPosition, null);
+    assert.equal(defaults.petVisible, true); assert.equal(defaults.petWander, true); assert.equal(defaults.reducedMotion, false); assert.equal(defaults.petPosition, null);
     assert.equal(defaults.petState.hunger, LabPet.initial.hunger);
     assert.deepEqual(defaults.petState.inventory, LabPet.initial.inventory);
-    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { skin: 'cosmic', pet: 'axolotl', petVisible: false, reducedMotion: true } }), 200);
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { skin: 'cosmic', pet: 'axolotl', petVisible: false, petWander: false, reducedMotion: true } }), 200);
     const me = status(await request('/api/auth/me', { cookie: m1 }), 200).data.user;
     assert.equal(me.preferences.skin, 'cosmic'); assert.equal(me.preferences.pet, 'axolotl');
-    assert.equal(me.preferences.petVisible, false); assert.equal(me.preferences.reducedMotion, true);
+    assert.equal(me.preferences.petVisible, false); assert.equal(me.preferences.petWander, false); assert.equal(me.preferences.reducedMotion, true);
     const memberTwoPreferences = status(await request('/api/auth/me', { cookie: m2 }), 200).data.user.preferences;
     assert.equal(memberTwoPreferences.skin, 'classic'); assert.equal(memberTwoPreferences.pet, 'otter');
-    assert.equal(memberTwoPreferences.petVisible, true); assert.equal(memberTwoPreferences.petPosition, null);
+    assert.equal(memberTwoPreferences.petVisible, true); assert.equal(memberTwoPreferences.petWander, true); assert.equal(memberTwoPreferences.petPosition, null);
+    for (const id of Object.keys(LabPet.characters)) {
+      status(await request('/api/me/preferences', { method: 'PATCH', cookie: m2, body: { pet: id } }), 200);
+      assert.equal(status(await request('/api/auth/me', { cookie: m2 }), 200).data.user.preferences.pet, id);
+    }
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { pet: 'unknown' } }), 400);
+    status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petWander: 'yes' } }), 400);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { skin: 'unknown' } }), 400);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petVisible: 'false' } }), 400);
     status(await request('/api/me/preferences', { method: 'PATCH', cookie: m1, body: { petPosition: { x: 101, y: 20 } } }), 400);

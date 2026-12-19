@@ -5,8 +5,8 @@
   "description": "联网课题组工作台 MVP",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node tests/school-branding.cjs && node tests/workbench-access.cjs",
-    "check": "node --check server/server.js && node --check js/pet.js && node --check js/theme.js && node --check js/schools.js && node --check js/branding.js && node --check js/store.js && node --check js/ai.js && node --check js/fx.js && node --check js/timers.js && node --check js/charts.js && node --check js/auth-ui.js && node --check js/notifications.js && node --check js/app.js",
+    "test": "node tests/school-branding.cjs && node tests/workbench-access.cjs && node tests/pet-art.cjs",
+    "check": "node --check server/server.js && node --check js/pet.js && node --check js/pet-animals.js && node --check js/pet-people.js && node --check js/theme.js && node --check js/schools.js && node --check js/branding.js && node --check js/store.js && node --check js/ai.js && node --check js/fx.js && node --check js/timers.js && node --check js/charts.js && node --check js/auth-ui.js && node --check js/notifications.js && node --check js/app.js && node --check tests/pet-art.cjs",
     "reset-data": "node -e \"require('fs').rmSync('server/data/lab-workbench.json',{force:true})\""
   },
   "engines": {

@@ -104,7 +104,7 @@ window.LabStore = (function () {
   function members() { return state.data.members; }
   function currentUser() { return state.currentUser || state.data.members.find(m => m.id === state.currentUserId) || null; }
   function preferences() {
-    const result = Object.assign({ skin: 'classic', pet: 'otter', petVisible: true, reducedMotion: false, petPosition: null }, currentUser() && currentUser().preferences || {});
+    const result = Object.assign({ skin: 'classic', pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null }, currentUser() && currentUser().preferences || {});
     if (window.LabPet) result.petState = window.LabPet.advance(result.petState);
     return result;
   }

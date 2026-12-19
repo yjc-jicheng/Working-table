@@ -1404,9 +1404,10 @@
         { id: 'cosmic', title: '星河', text: '深空蓝与紫色微光' },
         { id: 'sakura', title: '樱花', text: '柔和粉色与晨光' }
       ].map(function (skin) { return '<button type="button" class="skin-card skin-' + skin.id + ' ' + (personalPrefs.skin === skin.id ? 'is-selected' : '') + '" data-action="set-skin" data-value="' + skin.id + '"><span class="skin-preview"><i></i><i></i><i></i></span><strong>' + skin.title + '</strong><small>' + skin.text + '</small>' + (personalPrefs.skin === skin.id ? '<span class="skin-current">使用中</span>' : '') + '</button>'; }).join('') + '</div></div>' + '</div>' +
-      '<div class="card pet-settings">' + sectionHead('养一只桌宠', '喂食、玩耍、洗澡和休息，看看小伙伴每天的心情变化。状态与位置按账号保存，不会读取或发送任何工作数据。') +
-      '<label class="field"><span>选择伙伴</span><select data-action="pref-pet">' + Object.keys(PETS).map(function (id) { const pet = PETS[id]; return '<option value="' + id + '" ' + (personalPrefs.pet === id ? 'selected' : '') + '>' + pet.emoji + ' ' + pet.name + '</option>'; }).join('') + '</select></label>' +
-      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在角落显示桌宠</strong><small>随时可以隐藏</small></span></label>' +
+      '<div class="card pet-settings">' + sectionHead('养一只桌宠', '点击头像换伙伴，金币和零食会保留。离开设置页就能看到它，按住拖动，轻点互动。') +
+      petChoices(personalPrefs.pet) +
+      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在工作台显示桌宠</strong><small>只在你的工作台里出现</small></span></label>' +
+      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petWander" ' + (personalPrefs.petWander !== false ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>让伙伴偶尔自己散步</strong><small>闲时也会挥手、跳跃。开启减少动画后暂停。</small></span></label>' +
       '<label class="switch pet-switch"><input type="checkbox" data-pref-key="reducedMotion" ' + (personalPrefs.reducedMotion ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>减少动画</strong><small>照顾容易受动态效果影响的成员</small></span></label></div>' +
       '<div class="card">' + sectionHead('电脑通知', '工作台页面打开时，由浏览器发出提醒',
         nStatus === 'enabled' ? '<button type="button" class="btn btn-sm" data-action="disable-notifications">关闭通知</button>' :
@@ -1905,16 +1906,27 @@
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1200);
   }
-  const PETS = {
-    otter: { name: '水獭', emoji: '🦦', lines: ['先喝口水，再继续努力。', '今天也在认真漂流。', '你写代码，我帮你看着泡泡。'] },
-    capybara: { name: '水豚', emoji: '🐹', lines: ['稳住，事情会慢慢变好。', '休息一下也算科研计划。', '今日份平静已送达。'] },
-    axolotl: { name: '六角恐龙', emoji: '🫧', lines: ['愿灵感像气泡一样冒出来。', '实验不顺时，先游一圈。', '新的一天，新的再生能力。'] },
-    tardigrade: { name: '缓步动物', emoji: '🧬', lines: ['慢一点，也能走得很远。', '抗压小能手正在陪伴你。', '今天的微小进展也值得记下。'] },
-    pufferfish: { name: '河豚', emoji: '🐡', lines: ['灵感来啦，鼓起勇气试试看。', '遇到难题，先把自己放松。', '我在旁边鼓鼓气。'] },
-    labmouse: { name: '实验室小鼠', emoji: '🐁', lines: ['数据会记得你的耐心。', '小步迭代，也是在前进。', '今天要不要检查一下对照组？'] }
-  };
+  const PETS = LabPet.characters;
+  const petArt = {};
+  Object.keys(PETS).forEach(function (id) {
+    petArt[id] = (window.LabPetAnimals && window.LabPetAnimals(id)) ||
+      (window.LabPetPeople && window.LabPetPeople(id)) || PETS[id].emoji;
+  });
+  function petChoices(selected) {
+    return ['动物伙伴', '原创角色'].map(function (group) {
+      const ids = Object.keys(PETS).filter(id => PETS[id].group === group);
+      const title = group === '原创角色' ? '原创二次元' : group;
+      return '<h4 class="pet-group">' + title + '<small>' + ids.length + '</small></h4>' +
+        '<div class="pet-choices" role="group" aria-label="' + title + '">' + ids.map(function (id) {
+          return '<button type="button" class="pet-choice" data-action="pref-pet" data-id="' + id +
+            '" aria-pressed="' + (selected === id) + '"><span aria-hidden="true">' + petArt[id] + '</span>' +
+            esc(PETS[id].name) + '</button>';
+        }).join('') + '</div>';
+    }).join('');
+  }
   let petPanelOpen = false, petShopOpen = false, petActionBusy = false;
   let petDrag = null, petSuppressClickUntil = 0, petLine = '';
+  let petWanderTimer = 0, petMotionTimer = 0, petBubbleTimer = 0;
   const PET_ACTION_LINES = {
     feed: ['咔嚓咔嚓，好吃！', '谢谢你给我准备点心。', '吃饱啦，继续陪你工作。'],
     play: ['玩得好开心，再来一次！', '这圈跑完，灵感也动起来了。', '你笑了，我也开心。'],
@@ -1963,48 +1975,172 @@
         '<button type="button" data-action="pet-act" data-pet-kind="sleep" ' + (petActionBusy || petState.energy >= 100 ? 'disabled' : '') + '>🌙 休息</button>' +
         '<button type="button" data-action="pet-act" data-pet-kind="pet" ' + (petActionBusy ? 'disabled' : '') + '>💛 摸摸</button>' +
       '</div>' +
+      '<div class="pet-stage-actions"><button type="button" data-action="pet-motion" data-motion="greet">👋 打招呼</button><button type="button" data-action="pet-motion" data-motion="jump">✨ 跳一跳</button><button type="button" data-action="pet-motion" data-motion="walk">🚶 散步</button></div>' +
       shop +
       '<div class="pet-panel-foot"><button type="button" class="pet-link" data-action="pet-shop">' + (petShopOpen ? '收起小卖部' : '🧺 零食小卖部') + '</button>' +
         '<button type="button" class="pet-link" data-action="pet-act" data-pet-kind="daily" ' + (petActionBusy || claimed ? 'disabled' : '') + '>' + (claimed ? '✓ 今日已签到' : '🎁 签到 +金币和小鱼干') + '</button></div>' +
-      '<div class="pet-panel-hint">按住伙伴可拖动 · <button type="button" class="pet-link" data-action="pet-reset-position">放回角落</button></div>' +
+      '<div class="pet-panel-hint">按住伙伴可拖动 · <button type="button" class="pet-link" data-action="pet-reset-position">放回角落</button> · <button type="button" class="pet-link" data-action="pet-choose">换伙伴</button></div>' +
     '</section>';
+  }
+  const petMotionMedia = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  let petSpot = null, petWalk = null, petOwner = '', petCharacter = '';
+  function petMotionReduced() { return petMotionMedia.matches || document.documentElement.hasAttribute('data-reduced-motion'); }
+  function petLimits(dock) { return { x: Math.max(0, innerWidth - dock.offsetWidth - 16), y: Math.max(0, innerHeight - dock.offsetHeight - 16) }; }
+  function petPercent(dock, left, top) {
+    const limits = petLimits(dock);
+    const ratio = (value, range) => Math.round(Math.min(100, Math.max(0, (value - 8) * 100 / Math.max(1, range))));
+    return { x: ratio(left, limits.x), y: ratio(top, limits.y) };
+  }
+  function stopPetMotion(dock) {
+    if (petWalk) {
+      const rect = dock.getBoundingClientRect(); petSpot = petPercent(dock, rect.left, rect.top);
+      cancelAnimationFrame(petWalk.frame); petWalk = null;
+      // Freeze at the visible point, not at the CSS transition's destination.
+      dock.style.transition = 'none';
+      dock.style.left = rect.left + 'px'; dock.style.top = rect.top + 'px';
+    }
+    clearTimeout(petMotionTimer); clearTimeout(petBubbleTimer);
+    petMotionTimer = petBubbleTimer = 0; petLine = '';
+    delete dock.dataset.motion;
+    dock.classList.remove('pet-facing-left', 'pet-is-walking');
+    const bubble = dock.querySelector('.pet-speech-bubble'); if (bubble) bubble.remove();
+    const effect = dock.querySelector('.pet-effect'); if (effect) effect.remove();
+    dock.style.transition = '';
   }
   function positionPetWidget() {
     const dock = document.getElementById('pet-companion');
-    if (!dock || dock.hidden) return;
-    const position = S.preferences().petPosition;
+    if (!dock || dock.hidden || petDrag || petWalk) return;
+    const position = petSpot || S.preferences().petPosition;
     if (!position || !Number.isFinite(Number(position.x)) || !Number.isFinite(Number(position.y))) {
       dock.classList.remove('is-positioned'); dock.style.left = ''; dock.style.top = '';
       dock.style.right = ''; dock.style.bottom = '';
-      if (petPanelOpen) positionPetPanel();
-      return;
+    } else {
+      const maxLeft = Math.max(8, window.innerWidth - dock.offsetWidth - 8);
+      const maxTop = Math.max(8, window.innerHeight - dock.offsetHeight - 8);
+      dock.classList.add('is-positioned');
+      dock.style.left = Math.round(8 + Math.max(0, maxLeft - 8) * Math.max(0, Math.min(100, Number(position.x))) / 100) + 'px';
+      dock.style.top = Math.round(8 + Math.max(0, maxTop - 8) * Math.max(0, Math.min(100, Number(position.y))) / 100) + 'px';
+      dock.style.right = 'auto'; dock.style.bottom = 'auto';
     }
-    const maxLeft = Math.max(8, window.innerWidth - dock.offsetWidth - 8);
-    const maxTop = Math.max(8, window.innerHeight - dock.offsetHeight - 8);
-    dock.classList.add('is-positioned');
-    dock.style.left = Math.round(8 + Math.max(0, maxLeft - 8) * Math.max(0, Math.min(100, Number(position.x))) / 100) + 'px';
-    dock.style.top = Math.round(8 + Math.max(0, maxTop - 8) * Math.max(0, Math.min(100, Number(position.y))) / 100) + 'px';
-    dock.style.right = 'auto'; dock.style.bottom = 'auto';
     if (petPanelOpen) positionPetPanel();
+    const bubble = dock.querySelector('.pet-speech-bubble');
+    if (bubble) {
+      const rect = dock.getBoundingClientRect(), half = bubble.offsetWidth / 2 + 8;
+      bubble.style.left = (Math.min(innerWidth - half, Math.max(half, rect.left + rect.width / 2)) - rect.left) + 'px';
+      bubble.classList.toggle('below', rect.top < bubble.offsetHeight + 50);
+    }
   }
   function positionPetPanel() {
     const dock = document.getElementById('pet-companion'), panel = document.getElementById('pet-panel');
     if (!dock || !panel) return;
-    const anchor = dock.getBoundingClientRect(), size = panel.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, anchor.left + anchor.width / 2 - size.width / 2));
-    let top = anchor.top - size.height - 10;
-    if (top < 8) top = anchor.bottom + 10;
-    top = Math.max(8, Math.min(window.innerHeight - size.height - 8, top));
-    panel.style.left = left + 'px'; panel.style.top = top + 'px';
+    const pet = dock.querySelector('[data-pet-drag-handle]') || dock;
+    const anchor = pet.getBoundingClientRect(), width = panel.offsetWidth;
+    const leftSpace = anchor.left - 20, rightSpace = innerWidth - anchor.right - 20;
+    const header = document.querySelector('.topbar'), safeTop = Math.max(12, (header ? header.getBoundingClientRect().bottom : 0) + 8);
+    const above = anchor.top - safeTop - 12, below = innerHeight - anchor.bottom - 20, side = Math.max(leftSpace, rightSpace) >= width;
+    const outer = panel.offsetHeight - panel.clientHeight;
+    const available = Math.min(560, side ? innerHeight - safeTop - 8 : Math.max(above, below));
+    let maxHeight = Math.max(40, available - outer);
+    panel.style.maxHeight = maxHeight + 'px';
+    if (panel.offsetHeight > available) {
+      maxHeight = Math.max(40, maxHeight - (panel.offsetHeight - available));
+      panel.style.maxHeight = maxHeight + 'px';
+    }
+    const height = panel.offsetHeight;
+    const left = side ? (leftSpace >= width ? anchor.left - width - 12 : anchor.right + 12) : anchor.left + (anchor.width - width) / 2;
+    const top = side ? anchor.top + (anchor.height - height) / 2 : (above > below ? anchor.top - height - 12 : anchor.bottom + 12);
+    panel.style.left = Math.max(8, Math.min(innerWidth - width - 8, left)) + 'px';
+    panel.style.top = Math.max(safeTop, Math.min(innerHeight - height - 8, top)) + 'px';
+  }
+  function animatePet(kind, line, duration, effect) {
+    const dock = document.getElementById('pet-companion');
+    if (!dock || dock.hidden || petDrag) return;
+    stopPetMotion(dock);
+    petLine = line || (PETS[S.preferences().pet] || PETS.otter).lines[0];
+    const dialogue = dock.querySelector('.pet-dialogue');
+    if (dialogue) dialogue.textContent = petLine;
+    else {
+      const bubble = document.createElement('span'); bubble.className = 'pet-speech-bubble'; bubble.setAttribute('role', 'status'); bubble.textContent = petLine;
+      dock.querySelector('.pet-speech-area').appendChild(bubble); positionPetWidget();
+    }
+    if (!petMotionReduced()) {
+      void dock.offsetWidth; dock.dataset.motion = kind;
+      if (effect) {
+        const prop = document.createElement('span'); prop.className = 'pet-effect'; prop.setAttribute('aria-hidden', 'true'); prop.textContent = effect;
+        dock.querySelector('.pet-avatar').appendChild(prop);
+      }
+    }
+    petMotionTimer = setTimeout(function () {
+      delete dock.dataset.motion; const prop = dock.querySelector('.pet-effect'); if (prop) prop.remove();
+      petMotionTimer = 0;
+    }, petMotionReduced() ? 0 : duration || 1900);
+    petBubbleTimer = setTimeout(function () {
+      petLine = '';
+      const bubble = dock.querySelector('.pet-speech-bubble'); if (bubble) bubble.remove();
+      petBubbleTimer = 0;
+    }, 3200);
+  }
+  function walkPet(manual) {
+    const dock = document.getElementById('pet-companion');
+    if (!dock || dock.hidden || petDrag || document.hidden || petActionBusy || petWalk) return;
+    if (petMotionReduced()) {
+      if (manual) animatePet('walk', '已开启减少动画，我就在这里陪你。');
+      return;
+    }
+    if (manual && petPanelOpen) {
+      petPanelOpen = false; petShopOpen = false;
+      renderPetWidget();
+    }
+    const rect = dock.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8), maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const direction = rect.left < maxLeft * .2 ? 1 : rect.left > maxLeft * .8 ? -1 : (Math.random() < .5 ? -1 : 1);
+    const dx = Math.round(direction * (48 + Math.random() * Math.min(120, Math.max(48, maxLeft * .22))));
+    const dy = Math.round((Math.random() - .5) * Math.min(70, Math.max(24, maxTop * .12)));
+    const left = Math.max(8, Math.min(maxLeft, rect.left + dx)), top = Math.max(8, Math.min(maxTop, rect.top + dy));
+    if (Math.abs(left - rect.left) < 12 && Math.abs(top - rect.top) < 10) return;
+    stopPetMotion(dock);
+    dock.style.transition = 'none'; dock.style.left = rect.left + 'px'; dock.style.top = rect.top + 'px'; dock.style.right = dock.style.bottom = 'auto';
+    void dock.offsetWidth;
+    dock.classList.toggle('pet-facing-left', left < rect.left);
+    dock.classList.add('is-positioned', 'pet-is-walking');
+    petWalk = { frame: requestAnimationFrame(function () {
+      dock.style.transition = 'left 3s ease-in-out, top 3s ease-in-out';
+      dock.style.left = left + 'px'; dock.style.top = top + 'px';
+      petMotionTimer = setTimeout(finishWalk, 3050);
+    }) };
+    function finishWalk() {
+      petWalk = null;
+      dock.classList.remove('pet-is-walking', 'pet-facing-left');
+      dock.style.transition = '';
+      petSpot = petPercent(dock, left, top);
+      petMotionTimer = 0;
+      if (manual || Math.random() < .5) animatePet(Math.random() < .45 ? 'wave' : 'jump', manual ? '散步回来啦！要不要一起走走？' : '路过来和你打个招呼！', 1800);
+    }
+  }
+  function schedulePetWander(delay) {
+    if (petWanderTimer) clearTimeout(petWanderTimer);
+    petWanderTimer = setTimeout(function () {
+      const prefs = S.preferences(), dock = document.getElementById('pet-companion');
+      if (dock && !dock.hidden && prefs.petWander !== false && !petPanelOpen && !petMotionTimer) walkPet(false);
+      schedulePetWander(26000 + Math.random() * 24000);
+    }, delay || 12000 + Math.random() * 10000);
   }
   function renderPetWidget() {
     const dock = document.getElementById('pet-companion');
     if (!dock) return;
     const prefs = S.preferences(), pet = PETS[prefs.pet] || PETS.otter, petState = prefs.petState || LabPet.advance(null);
-    if (!prefs.petVisible || !S.isAuthenticated()) { dock.innerHTML = ''; dock.hidden = true; return; }
+    const user = S.currentUser(), userId = user && user.id || '';
+    const changed = userId !== petOwner || prefs.pet !== petCharacter;
+    const hidden = !prefs.petVisible || !S.isAuthenticated() || state.view === 'settings';
+    if (changed || hidden) {
+      stopPetMotion(dock); petPanelOpen = petShopOpen = false;
+      if (changed) { petOwner = userId; petCharacter = prefs.pet; petSpot = null; }
+      if (hidden) { dock.innerHTML = ''; dock.hidden = true; return; }
+    }
     dock.hidden = false;
     const mood = LabPet.mood(petState);
-    dock.innerHTML = '<button type="button" class="pet-avatar pet-' + esc(prefs.pet) + '" data-action="pet-open" data-pet-drag-handle aria-label="打开' + esc(pet.name) + '互动面板，按住可拖动" aria-expanded="' + Boolean(petPanelOpen) + '"><span class="pet-spark">✦</span><span class="pet-emoji" aria-hidden="true">' + pet.emoji + '</span><span class="pet-name">' + esc(pet.name) + '</span><span class="pet-mood-dot" aria-label="' + esc(mood.label) + '">' + mood.emoji + '</span></button>' +
+    dock.innerHTML = '<div class="pet-speech-area">' + (petLine && !petPanelOpen ? '<span class="pet-speech-bubble" role="status">' + esc(petLine) + '</span>' : '') + '</div>' +
+      '<button type="button" class="pet-avatar pet-' + esc(prefs.pet) + '" data-action="pet-open" data-pet-drag-handle aria-label="打开' + esc(pet.name) + '互动面板，按住可拖动" aria-expanded="' + Boolean(petPanelOpen) + '"><span class="pet-spark">✦</span><span class="pet-art" aria-hidden="true">' + petArt[prefs.pet] + '</span><span class="pet-name">' + esc(pet.name) + '</span><span class="pet-mood-dot" aria-label="' + esc(mood.label) + '">' + mood.emoji + '</span></button>' +
       (petPanelOpen ? renderPetPanel(pet, petState) : '');
     positionPetWidget();
   }
@@ -2013,15 +2149,17 @@
     petActionBusy = true; renderPetWidget();
     try {
       await S.petAction(action, food);
-      const lines = PET_ACTION_LINES[action] || PET_ACTION_LINES.pet;
-      petLine = lines[Math.floor(Math.random() * lines.length)];
-      petPanelOpen = true;
     } catch (err) {
       petLine = err.message || '小伙伴暂时没听清。';
       toast(petLine, 'error');
+      return;
     } finally {
       petActionBusy = false; renderPetWidget();
     }
+    const lines = PET_ACTION_LINES[action] || PET_ACTION_LINES.pet;
+    const motions = { feed: 'eat', play: 'play', clean: 'clean', sleep: 'sleep', pet: 'wave', daily: 'jump', buy: 'jump' };
+    const effects = { feed: LabPet.foods[food] && LabPet.foods[food].emoji, play: '🎾', clean: '🫧', sleep: '💤', pet: '💛', daily: '✨', buy: '🎁' };
+    animatePet(motions[action], lines[Math.floor(Math.random() * lines.length)], action === 'sleep' ? 2400 : 1950, effects[action]);
   }
   async function downloadPaperFile(button) {
     try { downloadBlob(await S.downloadPaperAttachment(button.dataset.id, button.dataset.fileId), button.dataset.filename || '文献附件'); }
@@ -2116,10 +2254,23 @@
     if (a === 'close-sidebar') { closeSidebar(); return; }
     if (a === 'pet-open') { petPanelOpen = !petPanelOpen; if (!petPanelOpen) petShopOpen = false; renderPetWidget(); return; }
     if (a === 'pet-close') { petPanelOpen = false; petShopOpen = false; renderPetWidget(); return; }
+    if (a === 'pet-choose') {
+      setView('settings');
+      document.querySelector('.pet-settings').scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (a === 'pref-pet') { petPanelOpen = false; petShopOpen = false; petSpot = null; savePersonalPreferences({ pet: el.dataset.id }); return; }
+    if (a === 'pet-motion') {
+      if (el.dataset.motion === 'walk') walkPet(true);
+      else if (el.dataset.motion === 'jump') animatePet('jump', '耶！跳起来啦！', 1500, '✨');
+      else animatePet('wave', '嗨！今天也一起加油吧。', 1700, '💛');
+      return;
+    }
     if (a === 'pet-shop') { petShopOpen = !petShopOpen; renderPetWidget(); return; }
     if (a === 'pet-act') { interactWithPet(el.dataset.petKind, el.dataset.petFood); return; }
     if (a === 'pet-buy') { interactWithPet('buy', el.dataset.petFood); return; }
     if (a === 'pet-reset-position') {
+      petSpot = null;
       savePersonalPreferences({ petPosition: null });
       return;
     }
@@ -2354,7 +2505,9 @@
     const handle = e.target.closest && e.target.closest('#pet-companion [data-pet-drag-handle]');
     const dock = handle && document.getElementById('pet-companion');
     if (!dock || dock.hidden) return;
+    stopPetMotion(dock);
     const rect = dock.getBoundingClientRect();
+    dock.style.transition = 'none'; dock.style.left = rect.left + 'px'; dock.style.top = rect.top + 'px'; dock.style.right = 'auto'; dock.style.bottom = 'auto';
     petDrag = { pointerId: e.pointerId, handle: handle, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top, left: rect.left, top: rect.top, moved: false };
     try { handle.setPointerCapture(e.pointerId); } catch (_) { /* Older browsers can still use document-level pointer events. */ }
   });
@@ -2378,20 +2531,26 @@
     const drag = petDrag; petDrag = null;
     const dock = document.getElementById('pet-companion');
     if (!dock) return;
-    dock.classList.remove('pet-is-dragging');
+    dock.classList.remove('pet-is-dragging', 'pet-is-walking');
+    dock.style.transition = '';
     if (!drag.moved) return;
     petSuppressClickUntil = Date.now() + 350;
     const rect = dock.getBoundingClientRect();
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8), maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-    const position = {
-      x: Math.round(100 * Math.max(0, Math.min(1, (rect.left - 8) / Math.max(1, maxLeft - 8)))),
-      y: Math.round(100 * Math.max(0, Math.min(1, (rect.top - 8) / Math.max(1, maxTop - 8))))
-    };
+    const position = petPercent(dock, rect.left, rect.top);
+    petSpot = position;
     S.setPreferences({ petPosition: position }).catch(function (err) { toast('桌宠位置保存失败：' + err.message, 'error'); });
   }
   document.addEventListener('pointerup', endPetDrag);
   document.addEventListener('pointercancel', endPetDrag);
-  window.addEventListener('resize', function () { positionPetWidget(); });
+  function repositionPet() {
+    const dock = document.getElementById('pet-companion');
+    if (!dock || dock.hidden) return;
+    if (petWalk || petMotionReduced()) stopPetMotion(dock);
+    positionPetWidget();
+  }
+  window.addEventListener('resize', repositionPet);
+  if (petMotionMedia.addEventListener) petMotionMedia.addEventListener('change', repositionPet);
+  else if (petMotionMedia.addListener) petMotionMedia.addListener(repositionPet);
   document.addEventListener('submit', function (e) {
     const form = e.target;
     if (form.id === 'modal-form') { e.preventDefault(); submitForm(form); return; }
@@ -2442,7 +2601,6 @@
       return;
     }
     if (t.dataset.action === 'notif-pref') { if (window.LabNotifications) window.LabNotifications.setPref(t.dataset.key, t.checked); return; }
-    if (t.dataset.action === 'pref-pet') { savePersonalPreferences({ pet: t.value }); return; }
     if (t.dataset.prefKey) { const patch = {}; patch[t.dataset.prefKey] = t.checked; savePersonalPreferences(patch); return; }
     if (t.dataset.state && t.tagName === 'SELECT') { state[t.dataset.state] = t.value; render(); return; }
   });
@@ -2558,6 +2716,7 @@
   renderChrome();
   mountToday();
   render();
+  schedulePetWander();
   if (S.isOnline()) {
     loadMail();
     setInterval(function () { if (!document.hidden) loadMail(true); }, 60000);
