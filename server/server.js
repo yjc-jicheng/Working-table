@@ -322,7 +322,7 @@ function defaultDb() {
     daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [],
     protocol_access_requests: [],
     sessions: {}, notification_subscriptions: [], notification_preferences: [],
-    protocol_requests: [], resources: [], wall_posts: [], rules: [], knowledge_posts: [], meeting_slides: [], ideas: [],
+    protocol_requests: [], meeting_requests: [], resources: [], wall_posts: [], rules: [], knowledge_posts: [], meeting_slides: [], ideas: [],
     audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH, reasoningEffort: ENV_AI_REASONING } },
     mail_items: []
   };
@@ -366,6 +366,8 @@ function normalizeDb() {
   if (!Array.isArray(db.rules)) db.rules = [];
   if (!Array.isArray(db.knowledge_posts)) db.knowledge_posts = [];
   if (!Array.isArray(db.meeting_slides)) db.meeting_slides = [];
+  if (!Array.isArray(db.meeting_requests)) db.meeting_requests = [];
+  db.meeting_slides.forEach(m => { if (!Array.isArray(m.approved_user_ids)) m.approved_user_ids = []; });
   if (!Array.isArray(db.ideas)) db.ideas = [];
   const piUser = (db.users || []).find(u => u.role === 'pi');
   db.projects.forEach(p => {
@@ -451,6 +453,10 @@ function parseBody(req) {
     });
     req.on('end', () => {
       if (!raw) return resolve({});
+      const ct = String(req.headers['content-type'] || '');
+      if (/^application\/x-www-form-urlencoded(?:;|$)/i.test(ct)) {
+        try { return resolve(Object.fromEntries(new URLSearchParams(raw))); } catch (_) { return reject(Object.assign(new Error('表单格式不正确'), { status: 400 })); }
+      }
       try { resolve(JSON.parse(raw)); } catch (_) { reject(Object.assign(new Error('请求 JSON 格式不正确'), { status: 400 })); }
     });
     req.on('error', reject);
@@ -546,11 +552,102 @@ function publicKnowledge(k, user) {
     created_at: k.created_at, updated_at: k.updated_at || k.created_at
   };
 }
+function canDownloadMeeting(user, m) {
+  if (!user || !m) return false;
+  if (isPi(user) || m.uploaded_by === user.id) return true;
+  return Array.isArray(m.approved_user_ids) && m.approved_user_ids.includes(user.id);
+}
+function canManageMeeting(user, m) {
+  return Boolean(user && m && (isPi(user) || m.uploaded_by === user.id));
+}
 function publicMeeting(m, user) {
-  return Object.assign(clone(m), {
-    file_url: '/api/meetings/' + m.id + '/file',
-    can_edit: Boolean(user && (canManageLab(user) || m.uploaded_by === user.id))
+  const canDownload = canDownloadMeeting(user, m);
+  const canManage = canManageMeeting(user, m);
+  const reqs = (db.meeting_requests || []).filter(r => r.meeting_id === m.id && user && r.requester_id === user.id);
+  const latest = reqs[0] || null;
+  const access_status = canDownload ? 'approved' : (latest ? (latest.status === 'pending' ? 'pending' : (latest.status === 'rejected' ? 'rejected' : 'none')) : 'none');
+  const approved_users = canManage
+    ? (Array.isArray(m.approved_user_ids) ? m.approved_user_ids : []).map(uid => (db.users || []).find(u => u.id === uid)).filter(Boolean).map(u => ({ id: u.id, name: u.name }))
+    : [];
+  const out = clone(m);
+  delete out.approved_user_ids;
+  return Object.assign(out, {
+    can_download: canDownload,
+    locked: !canDownload,
+    can_manage: canManage,
+    can_edit: canManage,
+    file_url: canDownload ? '/api/meetings/' + m.id + '/file' : '',
+    access_status,
+    request_id: latest ? latest.id : null,
+    last_reminded_at: latest ? (latest.last_reminded_at || null) : null,
+    approved_users
   });
+}
+function sanitizeMeetingRequest(r) {
+  const out = clone(r);
+  delete out.approver_tokens;
+  return out;
+}
+function userMeetingRequests(user) {
+  const wsId = activeWorkspace(user).id;
+  return (db.meeting_requests || [])
+    .filter(r => r.workspace_id === wsId && (isPi(user) || r.owner_id === user.id || r.requester_id === user.id))
+    .map(sanitizeMeetingRequest);
+}
+function pendingMeetingApprovalsCount(user) {
+  const wsId = activeWorkspace(user).id;
+  return (db.meeting_requests || []).filter(r => r.workspace_id === wsId && r.status === 'pending' && (isPi(user) || r.owner_id === user.id)).length;
+}
+function buildApprovalEmailParts(token, label, title, requesterName, reason) {
+  const base = 'https://work.pfjilab.org/api/approvals/email?token=' + encodeURIComponent(token);
+  const approveUrl = base + '&action=approve';
+  const rejectUrl = base + '&action=reject';
+  const html = '<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:560px;padding:20px;background:#F6F4EF;border:1px solid #E7E2D8;border-radius:12px;color:#1B1917;">' +
+    '<div style="font-size:12px;color:#9E3324;font-weight:600;letter-spacing:0.06em;margin-bottom:8px;">PEIFENG JI LAB · 权限审批</div>' +
+    '<h2 style="margin:0 0 12px;font-size:18px;">' + esc(label) + '</h2>' +
+    '<p style="margin:6px 0;"><b>资源：</b>' + esc(title) + '</p>' +
+    '<p style="margin:6px 0;"><b>申请人：</b>' + esc(requesterName) + '</p>' +
+    (reason ? '<p style="margin:6px 0;"><b>申请说明：</b>' + esc(reason) + '</p>' : '') +
+    '<div style="margin-top:18px;">' +
+      '<a href="' + approveUrl + '" style="display:inline-block;padding:10px 18px;background:#2A7B5F;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:600;margin-right:10px;">✅ 一键批准</a>' +
+      '<a href="' + rejectUrl + '" style="display:inline-block;padding:10px 18px;background:#FFFFFF;color:#C23B3B;border:1px solid #C23B3B;text-decoration:none;border-radius:8px;font-weight:600;">拒绝申请</a>' +
+    '</div>' +
+    '<p style="margin-top:16px;font-size:12px;color:#8C867B;">或登录工作台审批：<a href="https://work.pfjilab.org" style="color:#9E3324;">https://work.pfjilab.org</a></p>' +
+  '</div>';
+  const text = label + '\n资源：' + title + '\n申请人：' + requesterName + (reason ? ('\n说明：' + reason) : '') +
+    '\n\n一键批准：' + approveUrl + '\n拒绝申请：' + rejectUrl + '\n工作台：https://work.pfjilab.org';
+  return { html, text, approveUrl, rejectUrl };
+}
+function safeTokenEq(a, b) {
+  const ba = Buffer.from(String(a || '')), bb = Buffer.from(String(b || ''));
+  return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+function findApprovalByToken(token) {
+  if (!token || typeof token !== 'string' || token.length < 16) return null;
+  for (const r of (db.meeting_requests || [])) {
+    if (!r.approver_tokens) continue;
+    for (const [uid, t] of Object.entries(r.approver_tokens)) {
+      if (safeTokenEq(token, t)) return { kind: 'meeting', req: r, approverId: uid };
+    }
+  }
+  for (const r of (db.protocol_access_requests || [])) {
+    if (!r.approver_tokens) continue;
+    for (const [uid, t] of Object.entries(r.approver_tokens)) {
+      if (safeTokenEq(token, t)) return { kind: 'protocol', req: r, approverId: uid };
+    }
+  }
+  return null;
+}
+function htmlPage(res, status, title, bodyHtml) {
+  const page = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(title) + '</title>' +
+    '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F6F4EF;color:#1B1917;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:20px;}' +
+    '.card{max-width:480px;width:100%;background:#FFFFFF;border:1px solid #E7E2D8;border-radius:16px;padding:28px;box-shadow:0 8px 24px rgba(24,22,18,.06);}' +
+    '.eyebrow{font-size:12px;font-weight:600;color:#9E3324;letter-spacing:.06em;margin-bottom:8px;}h1{font-size:20px;margin:0 0 14px;}.meta{font-size:14px;color:#5C5850;line-height:1.7;margin-bottom:18px;}' +
+    '.actions{display:flex;gap:10px;flex-wrap:wrap;}.btn{border:0;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;}' +
+    '.btn-ok{background:#2A7B5F;color:#fff;}.btn-no{background:#fff;color:#C23B3B;border:1px solid #C23B3B;}.btn-home{background:#1B1917;color:#fff;}</style></head>' +
+    '<body><div class="card"><div class="eyebrow">PEIFENG JI LAB · 课题组工作台</div>' + bodyHtml + '</div></body></html>';
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(page);
 }
 function publicIdea(idea, user) {
   const upvotes = Array.isArray(idea.upvoted_user_ids) ? idea.upvoted_user_ids : [];
@@ -1177,6 +1274,121 @@ async function api(req, res, pathname, method, body, user) {
     await persist();
     return json(res, 200, { ok: true, stored, duplicate, results });
   }
+  if (pathname === '/api/approvals/email' && method === 'GET') {
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const token = safeText(q.get('token'), 200);
+    const action = q.get('action') === 'reject' ? 'reject' : 'approve';
+    const match = findApprovalByToken(token);
+    if (!match) return htmlPage(res, 404, '链接无效', '<h1>审批链接无效或已失效</h1><p class="meta">未找到对应的权限申请记录。</p><a class="btn btn-home" href="https://work.pfjilab.org">返回工作台</a>');
+    const { kind, req: r, approverId } = match;
+    if (r.token_expires_at && new Date(r.token_expires_at).getTime() < Date.now()) {
+      return htmlPage(res, 410, '链接已过期', '<h1>审批链接已过期</h1><p class="meta">请登录工作台处理该申请。</p><a class="btn btn-home" href="https://work.pfjilab.org">前往工作台</a>');
+    }
+    const approver = db.users.find(u => u.id === approverId);
+    const approverName = approver ? approver.name : '审批人';
+    const requester = db.users.find(u => u.id === r.requester_id);
+    const requesterName = r.requester_name || (requester && requester.name) || '成员';
+    let resourceLabel = '组会 PPT 下载申请';
+    let resourceTitle = r.meeting_title || r.file_name || '组会资料';
+    if (kind === 'protocol') {
+      const proto = db.protocols.find(p => p.id === r.protocol_id);
+      resourceLabel = '课题组 Protocol 下载申请';
+      resourceTitle = (proto && proto.title) || r.protocol_title || 'Protocol';
+    }
+    if (r.status !== 'pending') {
+      const statusText = r.status === 'approved' ? '已批准' : '已拒绝';
+      return htmlPage(res, 200, '申请已处理', '<h1>该申请已处理：' + statusText + '</h1>' +
+        '<div class="meta"><b>类型：</b>' + esc(resourceLabel) + '<br><b>资源：</b>' + esc(resourceTitle) + '<br><b>申请人：</b>' + esc(requesterName) + '</div>' +
+        '<a class="btn btn-home" href="https://work.pfjilab.org">打开工作台</a>');
+    }
+    return htmlPage(res, 200, '确认审批', '<h1>' + esc(resourceLabel) + '</h1>' +
+      '<div class="meta"><b>资源：</b>' + esc(resourceTitle) + '<br><b>申请人：</b>' + esc(requesterName) +
+      (r.reason ? '<br><b>申请说明：</b>' + esc(r.reason) : '') + '<br><b>审批人：</b>' + esc(approverName) + '</div>' +
+      '<form method="POST" action="/api/approvals/email" class="actions">' +
+        '<input type="hidden" name="token" value="' + esc(token) + '">' +
+        '<button class="btn btn-ok" type="submit" name="action" value="approve"' + (action === 'approve' ? ' autofocus' : '') + '>✅ 确认批准</button>' +
+        '<button class="btn btn-no" type="submit" name="action" value="reject"' + (action === 'reject' ? ' autofocus' : '') + '>拒绝申请</button>' +
+      '</form>');
+  }
+  if (pathname === '/api/approvals/email' && method === 'POST') {
+    const token = safeText(body.token, 200);
+    const action = body.action === 'reject' ? 'reject' : 'approve';
+    const note = safeText(body.note, 500);
+    const match = findApprovalByToken(token);
+    if (!match) return htmlPage(res, 404, '链接无效', '<h1>审批链接无效或已失效</h1><a class="btn btn-home" href="https://work.pfjilab.org">返回工作台</a>');
+    const { kind, req: r, approverId } = match;
+    if (r.token_expires_at && new Date(r.token_expires_at).getTime() < Date.now()) {
+      return htmlPage(res, 410, '链接已过期', '<h1>审批链接已过期</h1><a class="btn btn-home" href="https://work.pfjilab.org">前往工作台</a>');
+    }
+    const approver = db.users.find(u => u.id === approverId);
+    const approverName = approver ? approver.name : '审批人';
+    if (r.status !== 'pending') {
+      const st = r.status === 'approved' ? '已批准' : '已拒绝';
+      return htmlPage(res, 200, '申请已处理', '<h1>该申请此前已处理（' + st + '）</h1><a class="btn btn-home" href="https://work.pfjilab.org">返回工作台</a>');
+    }
+    if (kind === 'meeting') {
+      const approve = action === 'approve';
+      r.status = approve ? 'approved' : 'rejected';
+      r.note = note;
+      r.reviewed_by = approverId; r.approved_by = approverName; r.approved_via = 'email';
+      r.reviewed_at = now(); r.updated_at = now();
+      const meeting = db.meeting_slides.find(m => m.id === r.meeting_id && m.workspace_id === r.workspace_id);
+      if (approve && meeting) {
+        if (!Array.isArray(meeting.approved_user_ids)) meeting.approved_user_ids = [];
+        if (!meeting.approved_user_ids.includes(r.requester_id)) meeting.approved_user_ids.push(r.requester_id);
+        meeting.updated_at = now();
+      }
+      db.nudges.forEach(n => {
+        if (n.meeting_request_id === r.id && n.status === 'open') { n.status = approve ? 'done' : 'dismissed'; n.updated_at = now(); }
+      });
+      const requester = db.users.find(u => u.id === r.requester_id);
+      if (requester) {
+        const subject = (approve ? '[已批准] ' : '[未批准] ') + '组会 PPT 下载申请：' + (r.meeting_title || '');
+        const msg = approverName + (approve ? ' 已通过邮件批准你下载组会 PPT「' : ' 未批准你下载组会 PPT「') + (r.meeting_title || '') + '」';
+        const mItem = addMailItem(requester, { type: 'meeting_request', title: subject, body: msg, from: approverName, meeting_request_id: r.id, meeting_id: r.meeting_id });
+        const mt = userMailTargets(requester);
+        if (mt.length) {
+          const resMail = await sendMail(mt, subject, msg + '\n\n请登录 https://work.pfjilab.org/#/meetings 下载。', '<p>' + esc(msg) + '</p><p><a href="https://work.pfjilab.org/#/meetings">前往组会 PPT</a></p>');
+          mItem.delivery_status = resMail.status;
+        }
+      }
+      addAudit(approver || { id: approverId, workspace_id: r.workspace_id }, approve ? 'approve_meeting_email' : 'reject_meeting_email', 'meeting_request', r.id, {});
+      await persist();
+      return htmlPage(res, 200, '审批完成', '<h1>' + (approve ? '✅ 审批完成！申请人现已获得下载权限' : '已拒绝该下载申请') + '</h1>' +
+        '<p class="meta">处理人：' + esc(approverName) + '（邮件一键审批）<br>资源：' + esc(r.meeting_title || '') + '</p>' +
+        '<a class="btn btn-home" href="https://work.pfjilab.org/#/meetings">打开工作台</a>');
+    } else {
+      const protocol = db.protocols.find(p => p.id === r.protocol_id && p.workspace_id === r.workspace_id);
+      const approve = action === 'approve';
+      const ownerId = protocol ? (protocol.owner_id || protocol.created_by) : '';
+      const isOwner = ownerId === approverId;
+      const isPI = approver && approver.role === 'pi';
+      if (!approve) {
+        r.status = 'denied'; r.denied_by = approverId; r.resolved_at = now();
+      } else {
+        if (isOwner) r.owner_approved_at = now();
+        if (isPI) r.pi_approved_at = now();
+        if (isPI && isOwner) { r.owner_approved_at = now(); r.pi_approved_at = now(); }
+        if (r.owner_approved_at && r.pi_approved_at) { r.status = 'approved'; r.resolved_at = now(); }
+      }
+      r.approved_by = approverName; r.approved_via = 'email'; r.updated_at = now();
+      const requester = db.users.find(u => u.id === r.requester_id);
+      if (requester && protocol) {
+        const outcome = !approve ? '已被拒绝' : (r.status === 'approved' ? '已获双方批准' : '已有一方通过邮件批准，仍等待另一方审批');
+        const subject = 'Protocol 下载申请进度：' + safeText(protocol.title, 120);
+        const message = '「' + safeText(protocol.title, 120) + '」' + outcome + '。';
+        await notifyProtocolUser(requester,
+          { type: 'protocol_access', title: subject, body: message, from: approverName, protocol_id: protocol.id, request_id: r.id },
+          subject, message + '\n\n请登录 https://work.pfjilab.org 查看。',
+          '<p>' + esc(message) + '</p><p><a href="https://work.pfjilab.org">打开工作台</a></p>');
+      }
+      addAudit(approver || { id: approverId, workspace_id: r.workspace_id }, approve ? 'approve_protocol_email' : 'deny_protocol_email', 'protocol', r.protocol_id, { request_id: r.id });
+      await persist();
+      return htmlPage(res, 200, '审批完成', '<h1>' + (approve ? '✅ 审批已记录！' : '已拒绝该申请') + '</h1>' +
+        '<p class="meta">处理人：' + esc(approverName) + '（邮件一键审批）<br>状态：' + esc(r.status === 'approved' ? '已批准（可下载）' : (r.status === 'denied' ? '已拒绝' : '等待另一方审批')) + '</p>' +
+        '<a class="btn btn-home" href="https://work.pfjilab.org/#/protocols">打开工作台</a>');
+    }
+  }
   if (!user) return error(res, 401, '请先登录', 'unauthorized');
   if (parts[1] === 'resources') {
     return resourcesApi({ db, user, req, res, method, pathname, body, parts, workspaceId: activeWorkspace(user).id,
@@ -1300,6 +1512,7 @@ async function api(req, res, pathname, method, body, user) {
     for (const c of ['projects', 'tasks', 'papers', 'events', 'analyses', 'experiments', 'reviews', 'daily_logs', 'weekly_reports', 'protocols', 'nudges', 'wall_posts']) data[c] = workspaceRows(c, user).filter(row => canReadRow(user, c, row)).map(row => publicRow(c, row, user));
     data.protocol_catalog = protocolCatalog(user);
     data.protocol_access_requests = visibleProtocolRequests(user);
+    data.meeting_requests = userMeetingRequests(user);
     data.logs = data.daily_logs;
     const wsId = workspace.id;
     const rulesCount = (db.rules || []).filter(r => r.workspace_id === wsId).length;
@@ -1313,6 +1526,7 @@ async function api(req, res, pathname, method, body, user) {
       settings: { ai: publicAIConfig() },
       permissions: { isPI: roleIsPI(user), canManageLab: canManageLab(user) },
       pending_protocol_approvals_count: pendingProtocolApprovalsCount(user),
+      pending_meeting_approvals_count: pendingMeetingApprovalsCount(user),
       rules_count: rulesCount, knowledge_count: knowledgeCount, pending_knowledge_count: pendingKnowledgeCount,
       meetings_count: meetingsCount, ideas_count: ideasCount
     });
@@ -1399,25 +1613,24 @@ async function api(req, res, pathname, method, body, user) {
     if (roleIsPI(user) || (protocol.owner_id || protocol.created_by) === user.id) return error(res, 400, '你已可以下载此 Protocol', 'already_authorized');
     const existing = db.protocol_access_requests.find(row => row.protocol_id === protocol.id && row.requester_id === user.id && row.workspace_id === workspaceId && ['pending', 'approved'].includes(row.status));
     if (existing) return json(res, 200, { request: visibleProtocolRequests(user).find(row => row.id === existing.id) });
+    const ownerId = protocol.owner_id || protocol.created_by;
+    const approvers = db.users.filter(row => row.workspace_id === workspaceId && row.status !== 'disabled' && row.id !== user.id && (row.role === 'pi' || row.id === ownerId));
+    const approver_tokens = {};
+    for (const ap of approvers) approver_tokens[ap.id] = crypto.randomBytes(24).toString('hex');
     const accessRequest = {
       id: id('pacc'), workspace_id: workspaceId, protocol_id: protocol.id, requester_id: user.id,
-      status: 'pending', owner_approved_at: null, pi_approved_at: null, created_at: now(), updated_at: now()
+      status: 'pending', owner_approved_at: null, pi_approved_at: null,
+      approver_tokens, token_expires_at: new Date(Date.now() + 14 * 86400000).toISOString(),
+      created_at: now(), updated_at: now()
     };
     db.protocol_access_requests.unshift(accessRequest);
-    const ownerId = protocol.owner_id || protocol.created_by;
-    const owner = db.users.find(row => row.id === ownerId && row.workspace_id === workspaceId);
     const requestSubject = 'Protocol 下载申请：' + safeText(protocol.title, 120);
     const requestBody = user.name + ' 申请下载「' + safeText(protocol.title, 120) + '」；需要上传者与 PI 分别审批。';
-    if (owner && owner.id !== user.id) await notifyProtocolUser(owner,
-      { type: 'protocol_access', title: requestSubject, body: requestBody, from: user.name, protocol_id: protocol.id, request_id: accessRequest.id },
-      requestSubject, requestBody + '\n\n请登录 https://work.pfjilab.org 审批。',
-      '<p>' + esc(requestBody) + '</p><p><a href="https://work.pfjilab.org">前往工作台审批</a></p>');
-    for (const pi of db.users.filter(row => row.workspace_id === workspaceId && row.role === 'pi' && row.status !== 'disabled' && row.id !== user.id && row.id !== ownerId)) {
-      const piSubject = 'Protocol 下载申请待审批：' + safeText(protocol.title, 120);
-      await notifyProtocolUser(pi,
-        { type: 'protocol_access', title: piSubject, body: requestBody, from: user.name, protocol_id: protocol.id, request_id: accessRequest.id },
-        piSubject, requestBody + '\n\n请登录 https://work.pfjilab.org 审批。',
-        '<p>' + esc(requestBody) + '</p><p><a href="https://work.pfjilab.org">前往工作台审批</a></p>');
+    for (const ap of approvers) {
+      const partsMail = buildApprovalEmailParts(approver_tokens[ap.id], '课题组 Protocol 下载申请', safeText(protocol.title, 120), user.name, '');
+      await notifyProtocolUser(ap,
+        { type: 'protocol_access', title: requestSubject, body: requestBody, from: user.name, protocol_id: protocol.id, request_id: accessRequest.id },
+        requestSubject, partsMail.text, partsMail.html);
     }
     addAudit(user, 'request_download', 'protocol', protocol.id, { request_id: accessRequest.id });
     await persist();
@@ -1875,6 +2088,7 @@ async function api(req, res, pathname, method, body, user) {
   if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 4 && parts[3] === 'file' && method === 'GET') {
     const meeting = (db.meeting_slides || []).find(m => m.id === parts[2] && m.workspace_id === activeWorkspace(user).id);
     if (!meeting) return error(res, 404, '组会资料不存在', 'not_found');
+    if (!canDownloadMeeting(user, meeting)) return error(res, 403, '无下载权限，请先向上传者或 PI 申请批准', 'forbidden');
     const file = path.join(SLIDES_DIR, path.basename(meeting.stored_name || ''));
     try {
       const stat = await fsp.stat(file);
@@ -1916,6 +2130,128 @@ async function api(req, res, pathname, method, body, user) {
     const removed = db.meeting_slides.splice(idx, 1)[0]; addAudit(user, 'delete', 'meeting_slide', removed.id, {}); await persist();
     await fsp.unlink(path.join(SLIDES_DIR, path.basename(removed.stored_name || ''))).catch(() => {});
     return json(res, 200, { ok: true });
+  }
+
+  // --- 3b. 组会 PPT 权限申请与审批 (meeting-requests) ---
+  if (pathname === '/api/meeting-requests' && method === 'GET') {
+    return json(res, 200, { requests: userMeetingRequests(user), pendingApprovalsCount: pendingMeetingApprovalsCount(user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 4 && parts[3] === 'request' && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const meeting = (db.meeting_slides || []).find(m => m.id === parts[2] && m.workspace_id === wsId);
+    if (!meeting) return error(res, 404, '组会资料不存在', 'not_found');
+    if (canDownloadMeeting(user, meeting)) return error(res, 400, '你已有该组会 PPT 的下载权限', 'already_approved');
+    const existing = (db.meeting_requests || []).find(r => r.workspace_id === wsId && r.meeting_id === meeting.id && r.requester_id === user.id && r.status === 'pending');
+    if (existing) return json(res, 200, { ok: true, request: sanitizeMeetingRequest(existing), duplicate: true });
+    const ownerId = meeting.uploaded_by || '';
+    const targets = db.users.filter(u => u.workspace_id === wsId && u.status !== 'disabled' && u.id !== user.id && (u.role === 'pi' || u.id === ownerId));
+    const approver_tokens = {};
+    for (const t of targets) approver_tokens[t.id] = crypto.randomBytes(24).toString('hex');
+    const reqObj = {
+      id: id('mreq'), workspace_id: wsId, meeting_id: meeting.id, meeting_title: meeting.title || '',
+      file_name: meeting.file_name || '', requester_id: user.id, requester_name: user.name,
+      owner_id: ownerId, reason: safeText(body.reason, 500), status: 'pending', note: '',
+      approver_tokens, token_expires_at: new Date(Date.now() + 14 * 86400000).toISOString(),
+      created_at: now(), updated_at: now(), last_reminded_at: null
+    };
+    db.meeting_requests.unshift(reqObj);
+    const subject = '[PPT 下载申请] ' + user.name + ' 申请下载：' + (meeting.title || '').slice(0, 40);
+    const msg = user.name + ' 申请下载组会 PPT「' + (meeting.title || '') + '」' + (reqObj.reason ? ('，说明：' + reqObj.reason) : '');
+    for (const t of targets) {
+      const mItem = addMailItem(t, { type: 'meeting_request', title: subject, body: msg, from: user.name, meeting_request_id: reqObj.id, meeting_id: meeting.id, requester_id: user.id });
+      const mt = userMailTargets(t);
+      if (mt.length) {
+        const partsMail = buildApprovalEmailParts(approver_tokens[t.id], '组会 PPT 下载申请', meeting.title || meeting.file_name || '组会资料', user.name, reqObj.reason);
+        const r = await sendMail(mt, subject, partsMail.text, partsMail.html);
+        mItem.delivery_status = r.status;
+      }
+    }
+    addAudit(user, 'request_meeting_download', 'meeting_slide', meeting.id, { request_id: reqObj.id });
+    await persist();
+    return json(res, 201, { ok: true, request: sanitizeMeetingRequest(reqObj) });
+  }
+  if (parts[0] === 'api' && ((parts[1] === 'meeting-requests' && parts.length === 4 && parts[3] === 'remind') || (parts[1] === 'meetings' && parts.length === 4 && parts[3] === 'remind')) && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const reqObj = parts[1] === 'meeting-requests'
+      ? (db.meeting_requests || []).find(r => r.id === parts[2] && r.workspace_id === wsId)
+      : (db.meeting_requests || []).find(r => r.meeting_id === parts[2] && r.requester_id === user.id && r.workspace_id === wsId && r.status === 'pending');
+    if (!reqObj) return error(res, 404, '未找到待审批的下载申请', 'not_found');
+    if (reqObj.requester_id !== user.id) return error(res, 403, '只能催办自己的下载申请', 'forbidden');
+    if (reqObj.status !== 'pending') return error(res, 400, '该申请已处理，无需催办', 'invalid_status');
+    reqObj.last_reminded_at = now(); reqObj.updated_at = now();
+    if (!reqObj.approver_tokens) reqObj.approver_tokens = {};
+    const targets = db.users.filter(u => u.workspace_id === wsId && u.status !== 'disabled' && u.id !== user.id && (u.role === 'pi' || u.id === reqObj.owner_id));
+    let firstNudge = null;
+    for (const t of targets) {
+      if (!reqObj.approver_tokens[t.id]) reqObj.approver_tokens[t.id] = crypto.randomBytes(24).toString('hex');
+      const nudgeMsg = '请审批我的组会 PPT 下载申请：「' + (reqObj.meeting_title || '') + '」' + (reqObj.reason ? ('（' + reqObj.reason + '）') : '');
+      const nudge = {
+        id: id('nud'), workspace_id: wsId, created_by: user.id, created_at: now(),
+        recipient_id: t.id, task_id: '', project_id: '', message: nudgeMsg,
+        due_date: '', priority: '高', status: 'open', channels: ['in_app', 'email'],
+        meeting_request_id: reqObj.id, meeting_id: reqObj.meeting_id, meeting_title: reqObj.meeting_title || '',
+        delivery: { in_app: 'queued', email: 'off', sms: 'off' }
+      };
+      const subject = '[催办审批] ' + user.name + ' 催办 PPT 下载权限：' + (reqObj.meeting_title || '').slice(0, 40);
+      const mItem = addMailItem(t, { type: 'nudge', title: subject, body: nudgeMsg, from: user.name, nudge_id: nudge.id, meeting_request_id: reqObj.id, meeting_id: reqObj.meeting_id, priority: '高' });
+      const mt = userMailTargets(t);
+      if (mt.length) {
+        const partsMail = buildApprovalEmailParts(reqObj.approver_tokens[t.id], '催办审批：组会 PPT 下载申请', reqObj.meeting_title || reqObj.file_name || '组会资料', user.name, reqObj.reason);
+        const r = await sendMail(mt, subject, partsMail.text + '\npfj-nudge:' + nudge.id, partsMail.html + '<p style="color:#fff;font-size:1px">pfj-nudge:' + nudge.id + '</p>');
+        nudge.delivery.email = r.status; mItem.delivery_status = r.status; if (r.error) nudge.delivery.email_error = r.error;
+      }
+      db.nudges.unshift(nudge);
+      if (!firstNudge) firstNudge = nudge;
+    }
+    addAudit(user, 'remind_meeting_download', 'meeting_request', reqObj.id, {});
+    await persist();
+    return json(res, 200, { ok: true, request: sanitizeMeetingRequest(reqObj), nudge: firstNudge });
+  }
+  if (parts[0] === 'api' && parts[1] === 'meeting-requests' && parts.length === 4 && (parts[3] === 'approve' || parts[3] === 'reject') && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const reqObj = (db.meeting_requests || []).find(r => r.id === parts[2] && r.workspace_id === wsId);
+    if (!reqObj) return error(res, 404, '下载申请不存在', 'not_found');
+    if (!isPi(user) && reqObj.owner_id !== user.id) return error(res, 403, '只有上传者或 PI 可以审批', 'forbidden');
+    const approve = parts[3] === 'approve';
+    reqObj.status = approve ? 'approved' : 'rejected';
+    reqObj.note = safeText(body.note, 500);
+    reqObj.reviewed_by = user.id; reqObj.approved_by = user.name; reqObj.approved_via = 'web';
+    reqObj.reviewed_at = now(); reqObj.updated_at = now();
+    const meeting = (db.meeting_slides || []).find(m => m.id === reqObj.meeting_id && m.workspace_id === wsId);
+    if (approve && meeting) {
+      if (!Array.isArray(meeting.approved_user_ids)) meeting.approved_user_ids = [];
+      if (!meeting.approved_user_ids.includes(reqObj.requester_id)) meeting.approved_user_ids.push(reqObj.requester_id);
+      meeting.updated_at = now();
+    }
+    db.nudges.forEach(n => {
+      if (n.meeting_request_id === reqObj.id && n.status === 'open') { n.status = approve ? 'done' : 'dismissed'; n.updated_at = now(); }
+    });
+    const requester = db.users.find(u => u.id === reqObj.requester_id);
+    if (requester) {
+      const subject = (approve ? '[已批准] ' : '[未批准] ') + '组会 PPT 下载申请：' + (reqObj.meeting_title || '');
+      const msg = user.name + (approve ? ' 已批准你下载组会 PPT「' : ' 未批准你下载组会 PPT「') + (reqObj.meeting_title || '') + '」' + (reqObj.note ? ('，备注：' + reqObj.note) : '');
+      const mItem = addMailItem(requester, { type: 'meeting_request', title: subject, body: msg, from: user.name, meeting_request_id: reqObj.id, meeting_id: reqObj.meeting_id });
+      const mt = userMailTargets(requester);
+      if (mt.length) {
+        const r = await sendMail(mt, subject, msg + '\n\n请登录 https://work.pfjilab.org/#/meetings 查看。', '<p>' + esc(msg) + '</p><p><a href="https://work.pfjilab.org/#/meetings">前往组会 PPT</a></p>');
+        mItem.delivery_status = r.status;
+      }
+    }
+    addAudit(user, approve ? 'approve_meeting_download' : 'reject_meeting_download', 'meeting_request', reqObj.id, {});
+    await persist();
+    return json(res, 200, { ok: true, request: sanitizeMeetingRequest(reqObj) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 4 && parts[3] === 'revoke' && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const meeting = (db.meeting_slides || []).find(m => m.id === parts[2] && m.workspace_id === wsId);
+    if (!meeting) return error(res, 404, '组会资料不存在', 'not_found');
+    if (!canManageMeeting(user, meeting)) return error(res, 403, '只有上传者或 PI 可以撤销授权', 'forbidden');
+    const targetId = safeText(body.userId || body.user_id, 100);
+    meeting.approved_user_ids = (Array.isArray(meeting.approved_user_ids) ? meeting.approved_user_ids : []).filter(id => id !== targetId);
+    meeting.updated_at = now();
+    addAudit(user, 'revoke_meeting_download', 'meeting_slide', meeting.id, { target_user_id: targetId });
+    await persist();
+    return json(res, 200, { ok: true, meeting: publicMeeting(meeting, user) });
   }
 
   // --- 4. 灵感墙 (ideas) ---

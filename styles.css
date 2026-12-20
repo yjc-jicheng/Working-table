@@ -2186,3 +2186,8 @@ html[data-accent="graphite"] {
   .nav-toggle-grid { grid-template-columns: 1fr; }
   .modal.modal-lg, .modal.modal-xl { max-width: 100%; }
 }
+
+/* 组会 PPT 权限锁定卡与审批提示微调 (2026-12-20d) */
+.mt-card.is-locked {
+  background: linear-gradient(180deg, #FFFFFF 0%, #FAF8F4 100%);
+}

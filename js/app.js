@@ -378,6 +378,7 @@
     rules: [], rulesTotalMembers: 0, rulesCanManage: false, rulesLoaded: false,
     knowledge: [], knowledgePending: 0, knowledgeCanManage: false, knowledgeLoaded: false,
     meetings: [], meetingsLoaded: false,
+    meetingRequests: [], meetingPendingApprovals: 0,
     ideas: [], ideasLoaded: false,
     wall: [], wallLoaded: false,
     expandedRules: {},
@@ -422,10 +423,27 @@
       else renderNav();
     }).catch(function () { hub.knowledgeLoaded = true; });
   }
+  function loadMeetingRequests(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) return Promise.resolve();
+    return S.request('/api/meeting-requests').then(function (out) {
+      hub.meetingRequests = arr(out.requests);
+      hub.meetingPendingApprovals = Number(out.pendingApprovalsCount) || 0;
+      if (!quiet && ['meetings', 'nudges', 'mailbox'].indexOf(state.view) >= 0 && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () {});
+  }
   function loadMeetings(quiet) {
     if (!S.isOnline() || !S.isAuthenticated()) { hub.meetingsLoaded = true; return Promise.resolve(); }
-    return S.request('/api/meetings').then(function (out) {
+    return Promise.all([
+      S.request('/api/meetings'),
+      S.request('/api/meeting-requests').catch(function () { return null; })
+    ]).then(function ( pair ) {
+      const out = pair[0] || {}, reqOut = pair[1];
       hub.meetings = arr(out.meetings);
+      if (reqOut) {
+        hub.meetingRequests = arr(reqOut.requests);
+        hub.meetingPendingApprovals = Number(reqOut.pendingApprovalsCount) || 0;
+      }
       hub.meetingsLoaded = true;
       if (!quiet && state.view === 'meetings' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
       else renderNav();
@@ -457,6 +475,16 @@
     });
   }
 
+  function pendingIncomingMeetingRequests() {
+    const me = AuthAdapter.current() || {};
+    const source = hub.meetingRequests.length ? hub.meetingRequests : S.list('meeting_requests');
+    return arr(source).filter(function (r) {
+      return r.status === 'pending' && (isPIUser() || r.owner_id === me.id);
+    });
+  }
+  function pendingMeetingApprovalsCount() {
+    return hub.meetingPendingApprovals || pendingIncomingMeetingRequests().length;
+  }
   function unackedMustReadCount() {
     return hub.rules.filter(function (r) { return r.must_read && !r.acked_by_me; }).length;
   }
@@ -475,7 +503,7 @@
       if (canManageLab() && hub.knowledgePending > 0) return hub.knowledgePending;
       return hub.knowledge.filter(function (p) { return p.status === 'approved'; }).length || null;
     }
-    if (id === 'meetings') return hub.meetings.length || null;
+    if (id === 'meetings') { const mp = pendingMeetingApprovalsCount(); return mp > 0 ? mp : (hub.meetings.length || null); }
     if (id === 'ideas') return hub.ideas.length || null;
     if (id === 'wall') return (S.isOnline() ? hub.wall.length : S.list('wall_posts').length) || null;
     return null;
@@ -492,6 +520,7 @@
     if (id === 'protocols') return pendingProtocolApprovals().length > 0;
     if (id === 'rules') return unackedMustReadCount() > 0;
     if (id === 'knowledge') return Boolean(canManageLab() && hub.knowledgePending > 0);
+    if (id === 'meetings') return pendingMeetingApprovalsCount() > 0;
     return false;
   }
   const navById = new Map(NAV.flatMap(function (g) { return g.items; }).map(function (it) { return [it.id, it]; }));
@@ -1598,7 +1627,7 @@
   function mailFiltered() {
     return mail.items.filter(function (x) {
       if (mail.filter === 'unread') return !x.read_at;
-      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request' || x.type === 'protocol_access';
+      if (mail.filter === 'nudge') return x.type === 'nudge' || x.type === 'protocol_request' || x.type === 'protocol_access' || x.type === 'meeting_request' || x.type === 'meeting_access' || Boolean(x.meeting_request_id);
       if (mail.filter === 'mail') return x.type === 'inbound' || x.type === 'welcome';
       return true;
     });
@@ -1607,9 +1636,44 @@
     nudge: ['b-amber', '催办提醒'],
     protocol_request: ['b-pku', '权限申请'],
     protocol_access: ['b-pku', 'Protocol 审批'],
+    meeting_request: ['b-pku', '组会 PPT 审批'],
+    meeting_access: ['b-pku', '组会 PPT 审批'],
     welcome: ['b-blue', '系统通知'],
     inbound: ['b-green', '实验室邮件']
   };
+  function findMeetingRequestById(reqId, meetingId) {
+    const pool = hub.meetingRequests.length ? hub.meetingRequests : S.list('meeting_requests');
+    if (reqId) {
+      const byId = arr(pool).find(function (r) { return r.id === reqId; });
+      if (byId) return byId;
+    }
+    if (meetingId) {
+      return arr(pool).find(function (r) { return r.meeting_id === meetingId && r.status === 'pending'; }) || null;
+    }
+    return null;
+  }
+  function findPendingProtoRequest(reqId) {
+    if (!reqId) return null;
+    const me = AuthAdapter.current() || {};
+    const req = S.list('protocol_access_requests').find(function (r) { return r.id === reqId; });
+    if (!req || req.status !== 'pending') return null;
+    const canAct = (req.owner_id === me.id && !req.owner_approved_at) || (S.can('manage') && !req.pi_approved_at);
+    return canAct ? req : null;
+  }
+  async function decideMeetingRequest(reqId, decision, btnEl) {
+    if (!reqId) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const act = decision === 'approve' ? 'approve' : 'reject';
+      await S.request('/api/meeting-requests/' + encodeURIComponent(reqId) + '/' + act, { method: 'POST', body: {} });
+      await Promise.allSettled([loadMeetings(true), loadMeetingRequests(true), loadMail(true), S.refresh ? S.refresh() : Promise.resolve()]);
+      render();
+      toast(decision === 'approve' ? '已批准组会 PPT 下载权限' : '已拒绝该下载申请', 'success');
+    } catch (err) {
+      if (btnEl) btnEl.disabled = false;
+      toast('审批操作失败：' + (err && err.message ? err.message : '请重试'), 'error');
+    }
+  }
   function viewMailbox() {
     const me = AuthAdapter.current() || {};
     const em = mail.labEmail || me.lab_email || '';
@@ -1673,7 +1737,13 @@
       const t = MAIL_TYPE[sel.type] || ['b-gray', '通知'];
       const fromName = sel.from || 'Peifeng Ji Lab';
       const hasNudgeJump = Boolean(sel.nudge_id || sel.type === 'nudge');
-      const hasProtoJump = Boolean(sel.protocol_id || sel.type === 'protocol_access');
+      const hasProtoJump = Boolean(sel.protocol_id || sel.type === 'protocol_access' || sel.type === 'protocol_request');
+      const hasMeetingJump = Boolean(sel.meeting_id || sel.meeting_request_id || sel.type === 'meeting_request' || sel.type === 'meeting_access');
+      const mtReqId = sel.meeting_request_id || '';
+      const mtReq = mtReqId ? findMeetingRequestById(mtReqId, sel.meeting_id) : null;
+      const canInlineApproveMeeting = Boolean(mtReqId && sel.requester_id !== me.id && (mtReq ? (mtReq.status === 'pending' && (isPIUser() || mtReq.owner_id === me.id)) : (isPIUser() || sel.type === 'meeting_request')));
+      const protoReq = findPendingProtoRequest(sel.request_id || sel.protocol_request_id);
+      const hasAnyFoot = Boolean(hasNudgeJump || hasProtoJump || hasMeetingJump || canInlineApproveMeeting || (mtReq && mtReq.status !== 'pending') || protoReq);
       return '<div class="mr-top"><div class="badge-row"><span class="badge ' + t[0] + '">' + t[1] + '</span>' + deliveryBadge(sel.delivery_status) + '</div><span class="mr-time">' + esc(fmtTime(sel.created_at)) + '</span></div>' +
         '<h2 class="mr-subject">' + esc(sel.title || '(无主题)') + '</h2>' +
         '<div class="mr-meta-box">' +
@@ -1684,14 +1754,18 @@
           '</div>' +
         '</div>' +
         '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
-        ((hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
-          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (hasNudgeJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
-          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
+        (hasAnyFoot ? '<div class="mr-foot">' +
+          (canInlineApproveMeeting ? '<button type="button" class="btn btn-sm btn-sage" data-action="mt-req-approve" data-req-id="' + esc(mtReqId) + '">' + icon('ok', 14) + '批准下载</button><button type="button" class="btn btn-sm btn-danger" data-action="mt-req-reject" data-req-id="' + esc(mtReqId) + '">拒绝</button>' :
+            (mtReq && mtReq.status !== 'pending' ? '<span class="badge ' + (mtReq.status === 'approved' ? 'b-green' : 'b-gray') + '">' + (mtReq.status === 'approved' ? '✓ 已批准下载' : '已拒绝申请') + '</span>' : '')) +
+          (protoReq ? '<button type="button" class="btn btn-sm btn-sage" data-action="protocol-approve" data-id="' + esc(protoReq.id) + '">' + icon('ok', 14) + '同意下载</button><button type="button" class="btn btn-sm btn-danger" data-action="protocol-deny" data-id="' + esc(protoReq.id) + '">拒绝</button>' : '') +
+          (hasMeetingJump ? '<button type="button" class="btn btn-sm ' + (canInlineApproveMeeting ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="meetings">前往组会 PPT' + icon('arrow', 13) + '</button>' : '') +
+          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + ((hasNudgeJump || hasMeetingJump || protoReq) ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
+          (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + ((hasProtoJump || hasMeetingJump) ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
         '</div>' : '');
     })() : '<div class="mr-empty">' +
       '<div class="mr-empty-icon">' + mailCheckSvg(22) + '</div>' +
       '<div class="mr-empty-title">选择一封邮件或通知阅读</div>' +
-      '<div class="mr-empty-sub">组内任务催办、Protocol 权限审批与外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
+      '<div class="mr-empty-sub">组内任务催办、组会 PPT 与 Protocol 权限审批（同时支持邮件内一键批准）及外部发往 <code>' + esc(em || '@pfjilab.org') + '</code> 的邮件都会收入此处。</div>' +
     '</div>') + '</div></div>';
 
     return html;
@@ -1758,18 +1832,25 @@
       const contact = received ? sender : recipient;
       const canReceive = received && n.status !== 'done' && n.status !== 'dismissed';
       const canCancel = !received && n.status === 'open';
+      const mtReq = n.meeting_request_id ? findMeetingRequestById(n.meeting_request_id, n.meeting_id) : null;
+      const showInlineMeetingApprove = Boolean(canReceive && n.meeting_request_id && (!mtReq || mtReq.status === 'pending'));
+      const protoReq = canReceive && n.protocol_request_id ? findPendingProtoRequest(n.protocol_request_id) : null;
       return '<article class="card nudge-card ' + (n.status === 'open' ? 'nudge-open' : '') + '" data-row-id="' + esc(n.id) + '">' +
         '<div class="card-top"><div class="ct-main"><div class="badge-row">' +
         (n.protocol_request_id ? '<span class="badge b-pku">Protocol 审批催办</span>' : '') +
+        (n.meeting_request_id ? '<span class="badge b-pku">组会 PPT 审批催办</span>' : '') +
         nudgeStatusBadge(n.status) + priorityBadge(n.priority) + (n.due_date ? '<span class="small muted">截止 ' + fmt(n.due_date) + '</span>' : '') + '</div>' +
         '<h3>' + esc(n.message || '未填写内容') + '</h3><div class="small muted">' + (received ? '来自 ' + esc(sender.name) : '发给 ' + esc(recipient.name)) + ' · ' + fmt(n.created_at) + '</div></div>' +
         (canCancel ? iconBtn('trash', '撤回催办', 'data-action="del" data-collection="nudges" data-id="' + esc(n.id) + '"', 'danger') : '') + '</div>' +
         '<div class="nudge-meta">' + nudgeMailBadge(n) +
+        (n.meeting_title ? '<span>组会 PPT：' + esc(n.meeting_title) + '</span>' : '') +
         (n.protocol_title ? '<span>Protocol：' + esc(n.protocol_title) + '</span>' : '') +
         (n.project_id ? '<span>项目：' + esc(projectTitle(n.project_id)) + '</span>' : '') + (task ? '<span>任务：' + esc(task.title) + '</span>' : '') + (nudgeChannels(n.channels) ? '<span>' + esc(nudgeChannels(n.channels)) + '</span>' : '') +
         (contact.email || contact.phone ? '<span class="nudge-contact">' + (contact.email ? '<a href="' + esc('mailto:' + contact.email) + '">发邮件</a>' : '') + (contact.phone ? '<a href="' + esc('sms:' + contact.phone) + '">发短信</a><a href="' + esc('tel:' + contact.phone) + '">打电话</a>' : '') + '</span>' : '') + '</div>' +
         (canReceive ? '<div class="form-actions nudge-actions">' +
-          (canReceive ? '<button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button>' : '') +
+          (showInlineMeetingApprove ? '<button type="button" class="btn btn-sm btn-sage" data-action="mt-req-approve" data-req-id="' + esc(n.meeting_request_id) + '">' + icon('ok', 14) + '批准下载</button><button type="button" class="btn btn-sm btn-danger" data-action="mt-req-reject" data-req-id="' + esc(n.meeting_request_id) + '">拒绝</button>' : '') +
+          (protoReq ? '<button type="button" class="btn btn-sm btn-sage" data-action="protocol-approve" data-id="' + esc(protoReq.id) + '">' + icon('ok', 14) + '同意下载</button><button type="button" class="btn btn-sm btn-danger" data-action="protocol-deny" data-id="' + esc(protoReq.id) + '">拒绝</button>' : '') +
+          '<button type="button" class="btn btn-sm" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="acknowledged">标记已读</button><button type="button" class="btn btn-sm btn-primary" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="done">已处理</button><button type="button" class="btn btn-sm btn-ghost" data-action="nudge-status" data-id="' + esc(n.id) + '" data-status="dismissed">忽略</button>' +
         '</div>' : '') +
         '</article>';
     };
@@ -1782,45 +1863,88 @@
     return html;
   }
 
-  /* ---------- 视图：课题组 Protocol（锁定保护 + 申请查看 + 催办审批 + 授权管理） ---------- */
+  /* ---------- 视图：课题组 Protocol（锁定保护 + 邮件/网页审批 + 本地 .md 导出） ---------- */
+  function formatProtocolMarkdown(p, rawContent) {
+    const owner = member(p.owner_id || p.created_by);
+    const ownerName = p.owner_name || (owner && owner.name) || '课题组成员';
+    const lines = [
+      '# ' + (p.title || '课题组 Protocol'),
+      '',
+      '- **分类**：' + (p.category || '标准实验流程'),
+      '- **版本**：v' + (p.version || 1),
+      '- **状态**：' + (p.status === 'archived' ? '已归档' : '生效中'),
+      '- **创建者**：' + ownerName,
+      '- **适用范围**：' + (p.purpose || '未填写'),
+      '- **更新时间**：' + String(p.updated_at || p.created_at || today()).slice(0, 10),
+      '',
+      '---',
+      ''
+    ];
+    if (p.summary) {
+      lines.push('> ' + p.summary, '');
+    }
+    lines.push('## 详细步骤与正文', '', String(rawContent != null ? rawContent : (p.content || '暂无文字内容')).trim(), '');
+    return lines.join('\n');
+  }
+  function safeMdFilename(title) {
+    return (String(title || 'Protocol').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Protocol') + '.md';
+  }
   function viewProtocols() {
     const me = S.currentUser() || {}, mine = S.list('protocols').slice().sort(function (a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
     const catalog = S.list('protocol_catalog').filter(function (p) { return !mine.some(function (own) { return own.id === p.id; }); });
     const requests = S.list('protocol_access_requests'), manage = S.can('manage');
-    let html = sectionHead('课题组 Protocol', '你上传的内容仅自己可见；PI 可查看全组，下载他人的内容需上传者与 PI 双重批准。', addBtn('protocols', '新建 Protocol'));
+    let html = sectionHead('课题组 Protocol', '创建者与 PI 可直接查阅并下载 .md 文档；申请他人 Protocol 后将发邮件通知创建者与 PI，对方可在网页或邮件中直接批准。', addBtn('protocols', '新建 Protocol'));
     const filesFor = function (protocol, editable) {
       const files = arr(protocol.attachments).map(function (file) {
         return '<button type="button" class="paper-file-link" data-action="download-protocol-file" data-id="' + esc(protocol.id) + '" data-file-id="' + esc(file.id) + '" data-filename="' + esc(file.name) + '">' + icon('download', 12) + esc(file.name) + '</button>' +
           (editable ? '<button type="button" class="icon-btn sm" data-action="delete-protocol-file" data-id="' + esc(protocol.id) + '" data-file-id="' + esc(file.id) + '" title="移除附件" aria-label="移除附件">' + icon('close', 12) + '</button>' : '');
       }).join('');
-      const upload = editable && S.isOnline() ? '<div class="protocol-upload-row"><button type="button" class="btn btn-sm" data-action="pick-protocol-file" data-input-id="protocol-file-' + esc(protocol.id) + '">' + icon('upload', 12) + '上传文件</button><input type="file" id="protocol-file-' + esc(protocol.id) + '" class="visually-hidden protocol-file-input" data-id="' + esc(protocol.id) + '" accept=".pdf,.docx,.xlsx,.txt,.csv,.tsv"></div>' : '';
+      const upload = editable && S.isOnline() ? '<div class="protocol-upload-row"><button type="button" class="btn btn-sm" data-action="pick-protocol-file" data-input-id="protocol-file-' + esc(protocol.id) + '">' + icon('upload', 12) + '上传附件</button><input type="file" id="protocol-file-' + esc(protocol.id) + '" class="visually-hidden protocol-file-input" data-id="' + esc(protocol.id) + '" accept=".pdf,.docx,.xlsx,.txt,.csv,.tsv"></div>' : '';
       return '<div class="paper-files">' + files + '</div>' + upload;
     };
     const approvalQueue = requests.filter(function (request) {
       return request.status === 'pending' && (manage || request.owner_id === me.id);
     });
-    if (approvalQueue.length) html += '<div class="card protocol-approvals"><h3>待我审批</h3><div class="stack-sm">' + approvalQueue.map(function (request) {
+    if (approvalQueue.length) html += '<div class="card proto-approval-card"><h3>待我审批的 Protocol 下载申请 (' + approvalQueue.length + ')</h3><div class="stack-sm">' + approvalQueue.map(function (request) {
       const isOwner = request.owner_id === me.id, isPI = manage;
       const canApprove = (isOwner && !request.owner_approved_at) || (isPI && !request.pi_approved_at);
-      return '<div class="protocol-request-row"><div><strong>' + esc(request.protocol_title || 'Protocol') + '</strong><div class="small muted">' + esc(request.requester_name || '成员') + ' 申请下载 · ' + (request.owner_approved_at ? '上传者已同意' : '等待上传者') + ' · ' + (request.pi_approved_at ? 'PI 已同意' : '等待 PI') + '</div></div>' +
-        (canApprove ? '<div class="form-actions wrap">' + ((isOwner && !request.owner_approved_at) || (isPI && !request.pi_approved_at) ? '<button type="button" class="btn btn-sm btn-primary" data-action="protocol-approve" data-id="' + esc(request.id) + '">同意下载</button><button type="button" class="btn btn-sm btn-danger" data-action="protocol-deny" data-id="' + esc(request.id) + '">拒绝</button>' : '') + '</div>' : '<span class="badge b-green">已同意</span>') + '</div>';
+      return '<div class="protocol-request-row"><div><strong>' + esc(request.protocol_title || 'Protocol') + '</strong><div class="small muted">' + esc(request.requester_name || '成员') + ' 申请查阅与下载 · ' + (request.owner_approved_at ? '上传者已同意' : '等待上传者') + ' · ' + (request.pi_approved_at ? 'PI 已同意' : '等待 PI') + '</div></div>' +
+        (canApprove ? '<div class="form-actions wrap"><button type="button" class="btn btn-sm btn-sage" data-action="protocol-approve" data-id="' + esc(request.id) + '">' + icon('ok', 13) + '同意下载</button><button type="button" class="btn btn-sm btn-danger" data-action="protocol-deny" data-id="' + esc(request.id) + '">拒绝</button></div>' : '<span class="badge b-green">✓ 已同意</span>') + '</div>';
     }).join('') + '</div></div>';
     html += '<h2 class="subhead">我的 Protocol' + (manage ? ' 与全组内容' : '') + '</h2>';
     html += mine.length ? '<div class="grid g2 protocol-grid">' + mine.map(function (p) {
       const editable = canEdit('protocols', p), owner = member(p.owner_id || p.created_by);
-      return '<article class="card protocol-card" data-row-id="' + esc(p.id) + '"><div class="card-top"><div class="ct-main"><div class="badge-row"><span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><div class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 上传者 ' + esc(owner && owner.name || '成员') + '</div></div>' + (editable ? rowActions('protocols', p) : '') + '</div>' +
-        '<div class="protocol-content">' + esc(p.content || '暂无文字内容') + '</div>' + filesFor(p, editable) + '<div class="protocol-card-foot"><span class="small muted">最近更新：' + fmt(p.updated_at || p.created_at) + '</span><button type="button" class="btn btn-sm" data-action="download-protocol" data-id="' + esc(p.id) + '" data-filename="' + esc(p.title) + '">' + icon('download', 12) + '下载文本</button></div></article>';
+      const locked = Boolean(p.locked);
+      return '<article class="card protocol-card' + (locked ? ' is-locked' : '') + '" data-row-id="' + esc(p.id) + '"><div class="card-top"><div class="ct-main"><div class="badge-row"><span class="badge ' + (p.status === 'archived' ? 'b-gray' : 'b-green') + '">' + (p.status === 'archived' ? '已归档' : '生效中') + '</span><span class="small muted">v' + esc(p.version || 1) + '</span>' + (locked ? '<span class="proto-lock-pill">' + icon('lock', 12) + '受权限保护</span>' : '<span class="badge b-pku">可查阅下载</span>') + '</div><h3>' + esc(p.title) + '</h3><div class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 创建者 ' + esc(owner && owner.name || '成员') + '</div></div>' + (editable ? rowActions('protocols', p) : '') + '</div>' +
+        (!locked
+          ? '<div class="protocol-content">' + esc(p.content || '暂无文字内容') + '</div>' + filesFor(p, editable) +
+            '<div class="protocol-card-foot"><span class="small muted">最近更新：' + fmt(p.updated_at || p.created_at) + '</span>' +
+            '<button type="button" class="btn btn-sm btn-primary" data-action="export-protocol-md" data-id="' + esc(p.id) + '">' + icon('download', 13) + '下载 (.md)</button></div>'
+          : '<div class="proto-lock-box"><div class="proto-lock-note">' + icon('lock', 14) + '<span>提交后将发邮件通知创建者与 PI，对方可在网页或邮件中直接批准。</span></div></div>') +
+      '</article>';
     }).join('') + '</div>' : '<div class="card">' + empty('你还没有上传 Protocol', 'file', addBtn('protocols', '新建 Protocol')) + '</div>';
     if (!manage) {
-      html += '<h2 class="subhead">其他成员的 Protocol</h2>';
+      html += '<h2 class="subhead">其他成员的 Protocol 目录</h2>';
       html += catalog.length ? '<div class="grid g2 protocol-grid">' + catalog.map(function (p) {
         const request = requests.filter(function (r) { return r.protocol_id === p.id; }).sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); })[0];
         const approved = Boolean(request && request.status === 'approved');
         const waiting = Boolean(request && request.status === 'pending');
         const attachments = approved ? filesFor(p, false) : '';
-        const requestButton = approved ? '<button type="button" class="btn btn-sm btn-primary" data-action="download-protocol" data-id="' + esc(p.id) + '" data-filename="' + esc(p.title) + '">' + icon('download', 12) + '下载正文</button>' :
-          waiting ? '<span class="badge b-amber">等待双重审批</span>' : '<button type="button" class="btn btn-sm" data-action="request-protocol" data-id="' + esc(p.id) + '">申请下载</button>';
-        return '<article class="card protocol-card protocol-catalog-card"><div class="badge-row"><span class="badge b-gray">其他成员上传</span><span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><p class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 上传者 ' + esc(p.owner_name || (member(p.owner_id) || {}).name || '成员') + '</p><div class="protocol-catalog-actions">' + requestButton + '</div>' + attachments + '</article>';
+        return '<article class="card protocol-card protocol-catalog-card' + (!approved ? ' is-locked' : '') + '"><div class="badge-row">' +
+          (approved ? '<span class="badge b-green">✓ 已获授权可下载</span>' : '<span class="proto-lock-pill">' + icon('lock', 12) + '仅创建者与 PI 可直接下载</span>') +
+          '<span class="small muted">v' + esc(p.version || 1) + '</span></div><h3>' + esc(p.title) + '</h3><p class="small muted">' + esc(p.purpose || '未填写适用范围') + ' · 创建者 ' + esc(p.owner_name || (member(p.owner_id) || {}).name || '成员') + '</p>' +
+          (approved
+            ? attachments + '<div class="protocol-catalog-actions"><span class="small muted">已通过审批</span><button type="button" class="btn btn-sm btn-primary" data-action="export-protocol-md-remote" data-id="' + esc(p.id) + '">' + icon('download', 13) + '下载 (.md)</button></div>'
+            : '<div class="proto-lock-box">' +
+                (p.summary ? '<div class="proto-lock-summary">' + esc(p.summary) + '</div>' : '') +
+                '<div class="proto-lock-note">' + icon('lock', 14) + '<span>提交申请后将发邮件通知创建者与 PI，对方可在网页或邮件中直接批准。</span></div>' +
+                '<div class="proto-lock-cta">' +
+                  (waiting
+                    ? '<span class="badge b-amber">审批中 · 等待创建者与 PI 批准</span>'
+                    : '<button type="button" class="btn btn-sm" data-action="request-protocol" data-id="' + esc(p.id) + '">' + icon('lock', 13) + '申请查阅与下载</button>') +
+                '</div>' +
+              '</div>') +
+        '</article>';
       }).join('') + '</div>' : '<div class="card"><div class="small muted">其他成员暂未上传 Protocol。</div></div>';
     }
     return html;
@@ -2413,6 +2537,7 @@
     const all = hub.meetings.slice().sort(function (a, b) {
       return String(b.meeting_date || b.created_at || '').localeCompare(String(a.meeting_date || a.created_at || ''));
     });
+    const pendingApprovals = pendingIncomingMeetingRequests();
     const q = state.meetingQuery.trim().toLowerCase();
     const presenters = Array.from(new Set(all.map(function (m) { return m.presenter_name; }).filter(Boolean)));
     const list = all.filter(function (m) {
@@ -2424,9 +2549,31 @@
 
     let html = sectionHead(
       '组会 PPT 归档',
-      '集中保存课题组历次组会幻灯片、文献精读报告与进展 PDF（单文件最高支持 95 MB，PDF 支持在线阅读预览）。',
+      '上传者与 PI 可直接预览和下载；其他成员申请后经上传者或 PI（网页或邮件）批准即可下载。',
       '<button type="button" class="btn btn-primary btn-sm" data-action="mt-upload-open">' + icon('upload', 14) + '上传组会 PPT</button>'
     );
+
+    if (pendingApprovals.length) {
+      html += '<div class="card proto-approval-card">' +
+        '<div class="proto-approval-head"><div class="proto-approval-title"><span class="proto-approval-icon">' + icon('slides', 17) + '</span><span>待审批的组会 PPT 下载申请 (' + pendingApprovals.length + ')</span></div>' +
+        '<span class="small muted">批准后申请人可在线预览 PDF 或下载原文件</span></div>' +
+        '<div class="proto-req-list">' + pendingApprovals.map(function (req) {
+          const reqUser = S.member(req.requester_id) || { name: req.requester_name || '成', color: '#7A7265' };
+          return '<div class="proto-req-row">' +
+            '<div class="proto-req-main">' + avatar(reqUser, 32) +
+              '<div class="proto-req-info">' +
+                '<div class="proto-req-headline"><strong>' + esc(req.requester_name || reqUser.name) + '</strong> 申请下载组会资料「<strong>' + esc(req.meeting_title || '组会 PPT') + '</strong>」</div>' +
+                (req.reason ? '<div class="proto-req-reason">申请说明：' + esc(req.reason) + '</div>' : '') +
+                '<div class="proto-req-meta"><span>文件：' + esc(req.file_name || '—') + '</span><span>· 申请于 ' + esc(fmtTime(req.created_at)) + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="proto-req-actions">' +
+              '<button type="button" class="btn btn-sm btn-sage" data-action="mt-req-approve" data-req-id="' + esc(req.id) + '">' + icon('ok', 14) + '批准下载</button>' +
+              '<button type="button" class="btn btn-sm btn-danger" data-action="mt-req-reject" data-req-id="' + esc(req.id) + '">拒绝</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div></div>';
+    }
 
     html += '<div class="toolbar">' +
       chips('mt-type', ['全部'].concat(MEETING_TYPES).map(function (t) {
@@ -2441,7 +2588,7 @@
     if (!hub.meetingsLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载组会归档…</div></div>';
     if (!list.length) {
       return html + '<div class="card">' + empty(
-        all.length ? '没有找到匹配的组会报告' : '暂未上传组会 PPT，汇报结束后可将 PPTX / PDF / Keynote 归档于此便于组内回看',
+        all.length ? '没有找到匹配的组会报告' : '暂未上传组会 PPT，汇报结束后可将 PPTX / PDF / Keynote 归档于此便于组内受控查阅',
         'slides',
         '<button type="button" class="btn btn-primary btn-sm" data-action="mt-upload-open">' + icon('upload', 14) + '上传第一份组会 PPT</button>'
       ) + '</div>';
@@ -2450,33 +2597,57 @@
     html += '<div class="grid g2 mt-grid">' + list.map(function (m) {
       const ft = slideBadgeInfo(m.file_name, m.mime_type);
       const presMember = S.member(m.presenter_id) || { name: m.presenter_name || '汇', color: '#7A7265' };
-      const fileUrl = m.file_url || ('/api/meetings/' + encodeURIComponent(m.id) + '/file');
-      return '<article class="card mt-card" data-row-id="' + esc(m.id) + '">' +
+      const canManage = Boolean(m.can_manage != null ? m.can_manage : m.can_edit);
+      const canDownload = S.isOnline() ? Boolean(m.can_download != null ? m.can_download : !m.locked) : true;
+      const locked = !canDownload;
+      const fileUrl = canDownload ? (m.file_url || ('/api/meetings/' + encodeURIComponent(m.id) + '/file')) : '';
+      const approvedUsers = arr(m.approved_users);
+      let accessPill = '';
+      if (locked) accessPill = '<span class="proto-lock-pill">' + icon('lock', 12) + '仅上传者与 PI 可下载</span>';
+      else if (canManage) accessPill = '<span class="badge b-pku">可管理 · 受控下载</span>';
+      else accessPill = '<span class="badge b-green">✓ 已获授权可下载</span>';
+
+      let actionsHtml = '';
+      if (locked) {
+        if (m.access_status === 'pending') {
+          actionsHtml = '<span class="badge b-amber">审批中</span>' +
+            '<button type="button" class="btn btn-sm" data-action="mt-remind" data-id="' + esc(m.id) + '" data-req-id="' + esc(m.request_id || '') + '">' + icon('bell', 13) + '催办审批</button>';
+        } else {
+          actionsHtml = (m.access_status === 'rejected' ? '<span class="badge b-red">上次未通过</span>' : '') +
+            '<button type="button" class="btn btn-sm" data-action="mt-request-open" data-id="' + esc(m.id) + '">' + icon('lock', 13) + '申请下载权限</button>';
+        }
+      } else {
+        actionsHtml = (ft.pdf && S.isOnline() ? '<button type="button" class="btn btn-sm" data-action="mt-preview-pdf" data-id="' + esc(m.id) + '">' + icon('eye', 14) + '在线预览</button>' : '') +
+          (S.isOnline()
+            ? '<a class="btn btn-sm btn-primary" href="' + esc(fileUrl) + '" download="' + esc(m.file_name || 'slides') + '" data-action="mt-download-track" data-id="' + esc(m.id) + '">' + icon('download', 14) + '下载文件</a>'
+            : '<span class="small muted">演示条目</span>');
+      }
+
+      return '<article class="card mt-card' + (locked ? ' is-locked' : '') + '" data-row-id="' + esc(m.id) + '">' +
         '<div class="mt-card-top">' +
           '<div class="mt-file-badge ' + ft.cls + '"><span>' + ft.ext + '</span><small>' + formatFileSize(m.file_size) + '</small></div>' +
           '<div class="ct-main">' +
             '<div class="badge-row">' +
               '<span class="badge b-gray">' + esc(m.session_type || '常规组会') + '</span>' +
               '<span class="mt-date">' + esc(m.meeting_date || (m.created_at || '').slice(0, 10)) + '</span>' +
+              accessPill +
             '</div>' +
             '<h3 class="mt-title">' + esc(m.title) + '</h3>' +
-            '<div class="mt-presenter">' + avatar(presMember, 22) + '<span>汇报人：<strong>' + esc(m.presenter_name || presMember.name) + '</strong></span></div>' +
+            '<div class="mt-presenter">' + avatar(presMember, 22) + '<span>汇报人：<strong>' + esc(m.presenter_name || presMember.name) + '</strong>' + (m.uploader_name && m.uploader_name !== m.presenter_name ? ' · 上传者：' + esc(m.uploader_name) : '') + '</span></div>' +
           '</div>' +
-          (m.can_edit ? '<span class="row-actions">' +
+          (canManage ? '<span class="row-actions">' +
             iconBtn('edit', '编辑信息', 'data-action="mt-edit" data-id="' + esc(m.id) + '"') +
             iconBtn('trash', '删除归档', 'data-action="mt-del" data-id="' + esc(m.id) + '"', 'danger') +
           '</span>' : '') +
         '</div>' +
         (arr(m.tags).length ? '<div class="tag-row">' + arr(m.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
         (m.summary ? '<div class="mt-summary">' + esc(m.summary) + '</div>' : '') +
+        (canManage && approvedUsers.length ? '<div class="proto-auth-strip"><span class="proto-auth-label">已授权下载成员：</span>' + approvedUsers.map(function (u) {
+          return '<span class="proto-user-chip">' + esc(u.name || '成员') + '<button type="button" class="proto-revoke-btn" title="撤销 ' + esc(u.name || '') + ' 的下载权限" aria-label="撤销权限" data-action="mt-revoke" data-id="' + esc(m.id) + '" data-user-id="' + esc(u.id) + '">×</button></span>';
+        }).join('') + '</div>' : '') +
         '<div class="mt-foot">' +
           '<span class="small muted mt-fname" title="' + esc(m.file_name || '') + '">' + esc(m.file_name || '汇报附件') + ' · 下载 ' + (Number(m.download_count) || 0) + ' 次</span>' +
-          '<div class="mt-actions">' +
-            (ft.pdf && S.isOnline() ? '<button type="button" class="btn btn-sm" data-action="mt-preview-pdf" data-id="' + esc(m.id) + '">' + icon('eye', 14) + '在线预览</button>' : '') +
-            (S.isOnline()
-              ? '<a class="btn btn-sm btn-primary" href="' + esc(fileUrl) + '" download="' + esc(m.file_name || 'slides') + '" data-action="mt-download-track" data-id="' + esc(m.id) + '">' + icon('download', 14) + '下载文件</a>'
-              : '<span class="small muted">演示条目</span>') +
-          '</div>' +
+          '<div class="mt-actions">' + actionsHtml + '</div>' +
         '</div>' +
       '</article>';
     }).join('') + '</div>';
@@ -2660,9 +2831,45 @@
     });
   }
 
+  function openMeetingRequestModal(meetingId) {
+    const m = hub.meetings.find(function (x) { return x.id === meetingId; });
+    if (!m) return;
+    showModal(
+      '<form id="mt-request-form" class="modal-form">' +
+        '<div class="modal-head"><h3>' + icon('lock', 17) + ' 申请组会 PPT 下载权限</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          '<div class="kn-mod-banner">' + icon('inbox', 16) + '<span>提交后将邮件通知上传者与 PI，对方可在网页或邮件中一键批准；批准后你也会收到通知并可直接预览或下载。</span></div>' +
+          '<p class="small muted form-lead">申请资料：<strong>' + esc(m.title) + '</strong>（汇报人：' + esc(m.presenter_name || '成员') + ' · ' + esc(m.file_name || '') + '）</p>' +
+          '<label class="field full"><span>申请用途说明（选填）</span><textarea name="reason" rows="3" maxlength="500" placeholder="例如：正在复现相关分析流程，希望参考本次组会的实验参数与图表设计…"></textarea></label>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">提交下载申请</button></div>' +
+      '</form>'
+    );
+    const form = document.getElementById('mt-request-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const reason = form.elements.reason.value.trim();
+      const btn = form.querySelector('[type="submit"]');
+      btn.disabled = true; btn.textContent = '提交中…';
+      try {
+        await S.request('/api/meetings/' + encodeURIComponent(m.id) + '/request', { method: 'POST', body: { reason: reason } });
+        await loadMeetings(true);
+        closeModal(); render();
+        toast('下载申请已提交，并已邮件通知上传者与 PI', 'success');
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '提交下载申请';
+        toast('申请失败：' + (err && err.message ? err.message : '请重试'), 'error');
+      }
+    });
+  }
+
   function openMeetingPdfModal(meetingId) {
     const m = hub.meetings.find(function (x) { return x.id === meetingId; });
     if (!m) return;
+    if (S.isOnline() && (m.locked || m.can_download === false)) {
+      toast('暂无权限预览该文件，请先申请下载权限', 'error');
+      return;
+    }
     const base = m.file_url || ('/api/meetings/' + encodeURIComponent(m.id) + '/file');
     const inlineUrl = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'inline=1';
     showModal(
@@ -2679,10 +2886,36 @@
     if (a === 'mt-upload-open') { openMeetingUploadModal(); return true; }
     if (a === 'mt-edit') { openMeetingEditModal(el.dataset.id); return true; }
     if (a === 'mt-preview-pdf') { openMeetingPdfModal(el.dataset.id); return true; }
+    if (a === 'mt-request-open') { openMeetingRequestModal(el.dataset.id); return true; }
+    if (a === 'mt-req-approve') { decideMeetingRequest(el.dataset.reqId, 'approve', el); return true; }
+    if (a === 'mt-req-reject') { decideMeetingRequest(el.dataset.reqId, 'reject', el); return true; }
+    if (a === 'mt-remind') {
+      const reqId = el.dataset.reqId, mId = el.dataset.id;
+      el.disabled = true;
+      const url = reqId ? ('/api/meeting-requests/' + encodeURIComponent(reqId) + '/remind') : ('/api/meetings/' + encodeURIComponent(mId) + '/remind');
+      S.request(url, { method: 'POST', body: {} }).then(function () {
+        return Promise.allSettled([loadMeetings(true), S.refresh ? S.refresh() : Promise.resolve()]);
+      }).then(function () {
+        render(); toast('已向审批人发送催办提醒与一键审批邮件', 'success');
+      }).catch(function (err) {
+        el.disabled = false; toast('催办失败：' + (err && err.message ? err.message : '请稍后重试'), 'error');
+      });
+      return true;
+    }
+    if (a === 'mt-revoke') {
+      const mId = el.dataset.id, uid = el.dataset.userId;
+      confirmDialog({ title: '撤销该成员的组会 PPT 下载权限？', body: '撤销后对方若需下载须重新提交申请。', okText: '撤销权限', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.request('/api/meetings/' + encodeURIComponent(mId) + '/revoke', { method: 'POST', body: { userId: uid } }).then(function () {
+          return loadMeetings(true);
+        }).then(function () { render(); toast('已撤销下载授权', 'success'); }).catch(function (err) { toast('撤销失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
     if (a === 'mt-download-track') {
       const m = hub.meetings.find(function (x) { return x.id === el.dataset.id; });
       if (m) { m.download_count = (Number(m.download_count) || 0) + 1; setTimeout(function () { if (state.view === 'meetings') render(); }, 600); }
-      return true; // allow default <a> download navigation
+      return true;
     }
     if (a === 'mt-del') {
       const m = hub.meetings.find(function (x) { return x.id === el.dataset.id; });
@@ -3675,7 +3908,8 @@
     else if (v === 'meetings') loadMeetings(false);
     else if (v === 'ideas') loadIdeas(false);
     else if (v === 'wall') loadWall(false);
-    else if (v === 'mailbox') loadMail(false);
+    else if (v === 'mailbox') { loadMail(false); loadMeetingRequests(true); }
+    else if (v === 'nudges') loadMeetingRequests(true);
   }
   function render() {
     const root = document.getElementById('view');
@@ -4208,11 +4442,26 @@
         S.removeProtocolAttachment(el.dataset.id, el.dataset.fileId).then(function () { return S.refresh(); }).then(function () { render(); toast('附件已移除', 'success'); }).catch(function (err) { toast('移除失败：' + err.message, 'error'); });
       }); return;
     }
+    if (a === 'export-protocol-md') {
+      const p = S.find('protocols', el.dataset.id);
+      if (!p || p.locked) { toast('暂无权限下载该 Protocol', 'error'); return; }
+      downloadText(safeMdFilename(p.title), formatProtocolMarkdown(p), 'text/markdown;charset=utf-8');
+      toast('已导出 Protocol Markdown 文件', 'success');
+      return;
+    }
+    if (a === 'export-protocol-md-remote') {
+      const cat = S.list('protocol_catalog').find(function (x) { return x.id === el.dataset.id; }) || { id: el.dataset.id, title: 'Protocol' };
+      S.downloadProtocol(el.dataset.id).then(function (blob) { return blob.text(); }).then(function (rawText) {
+        downloadText(safeMdFilename(cat.title), formatProtocolMarkdown(cat, rawText), 'text/markdown;charset=utf-8');
+        toast('已导出 Protocol Markdown 文件', 'success');
+      }).catch(function (err) { toast('下载失败：' + err.message, 'error'); });
+      return;
+    }
     if (a === 'download-protocol') {
       S.downloadProtocol(el.dataset.id).then(function (blob) { downloadBlob(blob, (el.dataset.filename || 'Protocol') + '.txt'); }).catch(function (err) { toast('下载失败：' + err.message, 'error'); }); return;
     }
     if (a === 'request-protocol') {
-      S.requestProtocolAccess(el.dataset.id).then(function () { toast('下载申请已发送，需上传者与 PI 批准', 'success'); render(); }).catch(function (err) { toast('申请失败：' + err.message, 'error'); }); return;
+      S.requestProtocolAccess(el.dataset.id).then(function () { toast('申请已发送，并已邮件通知创建者与 PI（支持网页或邮件批准）', 'success'); render(); }).catch(function (err) { toast('申请失败：' + err.message, 'error'); }); return;
     }
     if (a === 'protocol-approve') { protocolAction(el, 'approve'); return; }
     if (a === 'protocol-deny') { protocolAction(el, 'deny'); return; }
