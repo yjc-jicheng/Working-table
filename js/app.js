@@ -913,7 +913,7 @@
     return html;
   }
 
-  /* ---------- 视图：文献管理 + EndNote 批量导入 ---------- */
+  /* ---------- 视图：文献管理 ---------- */
   function viewPapers() {
     const all = S.list('papers');
     const q = state.paperQuery.trim().toLowerCase();
@@ -921,13 +921,15 @@
       const rs = normPaperState(p.read_state);
       const okFilter = state.paperFilter === '全部' || rs === state.paperFilter;
       const okCategory = state.paperCategory === '全部' || (p.category || '待整理') === state.paperCategory;
-      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.doi || '') + (p.note || '') + (p.abstract || '') + (p.category || '')).toLowerCase().indexOf(q) >= 0;
+      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.doi || '') + (p.url || '') + (p.note || '') + (p.abstract || '') + (p.category || '')).toLowerCase().indexOf(q) >= 0;
       return okFilter && okCategory && okQuery;
     });
     if (state.paperSort === 'year') list.sort(function (a, b) { return (Number(b.year) || 0) - (Number(a.year) || 0); });
     if (state.paperSort === 'rating') list.sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); });
-    let html = sectionHead('文献管理', '分类管理文献、支持 EndNote (.ris / .enw / .xml / .bib) 批量查重导入与阅读笔记归档',
-      '<button type="button" class="btn btn-sm btn-pku" data-action="endnote-batch-open">' + icon('upload', 14) + 'EndNote 批量导入</button>' +
+    const imports = '<button type="button" class="btn btn-sm btn-pku" data-action="zotero-import">' + icon('upload', 14) + '导入 Zotero</button>' +
+      '<button type="button" class="btn btn-sm btn-pku" data-action="endnote-batch-open">' + icon('upload', 14) + '导入 EndNote</button>';
+    let html = sectionHead('文献管理', '批量导入、查重，整理文献和阅读笔记',
+      imports +
       '<button type="button" class="btn btn-sm" data-action="export-papers" ' + (all.length ? '' : 'disabled') + '>' + icon('download', 14) + '导出 CSV</button>' + addBtn('papers', '添加文献')) +
       '<div class="toolbar">' + chips('paper-filter', ['全部', '待读', '略读', '精读'].map(function (f) {
         return { label: f, count: f === '全部' ? all.length : all.filter(function (p) { return normPaperState(p.read_state) === f; }).length };
@@ -939,7 +941,7 @@
         return '<option value="' + o[0] + '" ' + (state.paperSort === o[0] ? 'selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select>' +
       '<div class="search-box">' + icon('search', 15) + '<input type="search" id="paper-search" data-state="paperQuery" placeholder="搜索标题 / 作者 / DOI / 标签 / 笔记" value="' + esc(state.paperQuery) + '"></div></div>';
-    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有匹配的文献' : '文献库还是空的，可手动添加或从 EndNote 批量导入', 'book', all.length ? '' : '<div class="flex"><button type="button" class="btn btn-sm btn-pku" data-action="endnote-batch-open">' + icon('upload', 14) + 'EndNote 批量导入</button>' + addBtn('papers', '添加文献') + '</div>') + '</div>';
+    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有匹配的文献' : '文献库还是空的，可手动添加或从 Zotero、EndNote 导入', 'book', all.length ? '' : '<div class="flex paper-import-actions">' + imports + addBtn('papers', '添加文献') + '</div>') + '</div>';
     html += '<div class="card table-card"><div class="table-scroll"><table class="table"><thead><tr><th style="width:30%">文献</th><th>分类 / 标签</th><th>关联项目</th><th>阅读状态</th><th>评分</th><th>笔记与文件</th><th aria-label="操作"></th></tr></thead><tbody>' +
       list.map(function (p) {
         const url = safeUrl(p.url || p.doi), editable = canEdit('papers', p), rating = Number(p.rating) || 0, rs = normPaperState(p.read_state);
@@ -969,11 +971,17 @@
     const m = s.match(/10\.\d{4,9}\/[^\s<>"'}]+/i);
     return m ? m[0] : '';
   }
-  function parseBibliographyText(text, fileName) {
+  function openZoteroImport() {
+    window.LabEndNote.open({
+      S, esc, toast, render, closeModal, icon, showModal,
+      readZotero: (text, name) => window.LabZotero.parse(text, name, parseBibliographyText)
+    });
+  }
+  function parseBibliographyText(text, fileName, formatEntry) {
     const src = String(text || '').replace(/^\uFEFF/, '').trim();
     if (!src) return [];
     const ext = String(fileName || '').toLowerCase();
-    const mkEntry = function (f) {
+    const mkEntry = formatEntry || function (f) {
       const title = String(f.title || '').replace(/\s+/g, ' ').trim().slice(0, 300);
       if (!title) return null;
       const yearMatch = String(f.year || '').match(/\b(18\d{2}|19\d{2}|20\d{2}|2100)\b/);
@@ -1063,12 +1071,13 @@
         const entry = mkEntry({
           title: fields.title,
           authors: (fields.author || '').split(/\s+and\s+/i),
-          venue: fields.journal || fields.booktitle || fields.publisher || '',
+          venue: fields.journal || fields.journaltitle || fields.booktitle || fields.publisher || '',
           year: fields.year || fields.date || '',
           doi: fields.doi || '',
           abstract: fields.abstract || '',
           tags: [fields.keywords || ''],
-          urls: [fields.url || '']
+          urls: [fields.url || ''],
+          files: (fields.file || '').split(';')
         });
         if (entry) out.push(entry);
         re.lastIndex = idx;
@@ -3706,6 +3715,7 @@
       { label: '新建项目', icon: 'plus', run: function () { setView('projects'); openForm('projects'); } },
       { label: '添加文献', icon: 'plus', run: function () { setView('papers'); openForm('papers'); } },
       { label: 'EndNote 批量导入文献', icon: 'upload', run: function () { setView('papers'); openEndnoteBatchModal(); } },
+      { label: '导入 Zotero 文献', icon: 'upload', run: function () { setView('papers'); openZoteroImport(); } },
       { label: '投稿知识文章', icon: 'library', run: function () { setView('knowledge'); openKnowledgeFormModal(null); } },
       { label: '上传组会 PPT', icon: 'slides', run: function () { setView('meetings'); openMeetingUploadModal(); } },
       { label: '发布新灵感', icon: 'bulb', run: function () { hub.ideaComposerOpen = true; setView('ideas'); setTimeout(function () { const inp = document.getElementById('idea-title-inp'); if (inp) inp.focus(); }, 40); } },
@@ -3720,7 +3730,7 @@
     const sources = [
       ['projects', 'projects', 'folder', '项目', function (p) { return [p.title, p.goal, p.notes]; }, function (p) { return p.kind + ' · 进度 ' + (Number(p.progress) || 0) + '%'; }],
       ['tasks', 'tasks', 'check', '任务', function (t) { return [t.title]; }, function (t) { return statusText(t.status) + ' · ' + member(t.assignee_id).name; }],
-      ['papers', 'papers', 'book', '文献', function (p) { return [p.title, p.authors, arr(p.tags).join(' '), p.venue, p.doi]; }, function (p) { return [p.authors, p.year].filter(Boolean).join(' · '); }],
+      ['papers', 'papers', 'book', '文献', function (p) { return [p.title, p.authors, arr(p.tags).join(' '), p.venue, p.doi, p.url]; }, function (p) { return [p.authors, p.year].filter(Boolean).join(' · '); }],
       ['experiments', 'experiments', 'flask', '实验', function (r) { return [r.title, r.conclusion, r.results]; }, function (r) { return fmt(r.date || r.created_at); }],
       ['events', 'calendar', 'calendar', '日程', function (e) { return [e.title]; }, function (e) { return fmt(e.date) + ' · ' + e.type; }],
       ['analyses', 'analyses', 'chart', '分析', function (a) { return [a.title, a.dataset, a.script, a.result]; }, function (a) { return a.tool; }]
@@ -4406,6 +4416,7 @@
       savePersonalPreferences({ hiddenViews: [] });
       return;
     }
+    if (a === 'zotero-import') { openZoteroImport(); return; }
     if (a === 'endnote-batch-open') { openEndnoteBatchModal(); return; }
     if (a === 'endnote-import') { openEndnoteBatchModal(); return; }
     if (a.startsWith('res-')) { resources.click(el, e); return; }

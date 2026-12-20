@@ -1,4 +1,4 @@
-/* EndNote export reader: bibliography files and local paths stay in the browser. */
+/* Bibliography preview: export files and local file paths stay in the browser. */
 (function () {
   'use strict';
 
@@ -37,7 +37,7 @@
         venue: trim(fields.venue).slice(0, 300), url, tags: tags.map(t => t.slice(0, 80)),
         read_state: '待读', rating: 0, note: trim(fields.notes.join('\n')).slice(0, 20000)
       },
-      pdfNames: fields.urls.map(pdfName).filter(Boolean)
+      pdfNames: fields.urls.concat(fields.files || []).map(pdfName).filter(Boolean)
     };
   }
   function ris(text) {
@@ -83,8 +83,14 @@
       });
     });
   }
-  function parse(text) {
+  function parse(text, readZotero, fileName) {
     const source = trim(text);
+    if (readZotero) {
+      const entries = readZotero(source, fileName);
+      if (!entries.length) throw new Error('没有识别到文献。请在 Zotero 中选中文献，导出为 CSL JSON 或 Zotero RDF。');
+      if (entries.length > MAX_ENTRIES) throw new Error('每批最多 500 条，请在 Zotero 中分批导出。');
+      return entries.map(record);
+    }
     const result = source.startsWith('<') ? xml(source) : ris(source);
     if (!result.length) throw new Error('未识别到文献。请在 EndNote 导出 RIS 或 EndNote XML 文件。');
     if (result.length > MAX_ENTRIES) throw new Error('每批最多 500 条，请从 EndNote 分批导出。');
@@ -95,7 +101,7 @@
   function classify(rows, existing) {
     const seen = new Set(), titles = new Map();
     function duplicate(paper) {
-      const id = doi(paper.url), key = titleKey(paper.title);
+      const id = doi(paper.doi) || doi(paper.url), key = titleKey(paper.title);
       if (id && seen.has(id)) return true;
       const matches = titles.get(key) || [];
       if (key && matches.some(p => (!p.id || !id) && (!p.year || !paper.year || +p.year === +paper.year))) return true;
@@ -148,12 +154,18 @@
     row.selected = false;
   }
 
-  function open({ S, esc, toast, render, closeModal, icon, showModal }) {
+  function open({ S, esc, toast, render, closeModal, icon, showModal, readZotero }) {
     const online = S.isOnline();
-    const html = '<div class="modal-head"><h3>' + icon('book', 18) + '从 EndNote 导入</h3>' +
+    const heading = readZotero ? '从 Zotero 导入' : '从 EndNote 导入';
+    const formats = readZotero ? '.json,.rdf,.xml,.ris,.bib,.biblatex' : '.ris,.xml,.txt';
+    const guide = readZotero
+      ? '<p class="en-guide">在 Zotero 中选中文献，右键<strong>「导出条目」</strong>，推荐选择 <strong>CSL JSON</strong>。也支持 RIS、BibTeX 和 BibLaTeX。</p>' +
+        '<p class="en-help">要保留分类和笔记，请导出分类或文献库，选择 <strong>Zotero RDF</strong> 并勾选「导出笔记」。文件中的分类会转为标签。</p>'
+      : '<p class="en-help">在 EndNote 中选中文献，导出为 RIS（RefMan）或 EndNote XML。每批最多 500 条，导出文件不超过 10 MB。</p>';
+    const html = '<div class="modal-head"><h3>' + icon('book', 18) + heading + '</h3>' +
       '<button type="button" class="icon-btn" data-en="close" aria-label="关闭">' + icon('close', 16) + '</button></div>' +
-      '<div class="modal-body"><p class="en-help">在 EndNote 中选中文献，导出为 RIS（RefMan）或 EndNote XML。每批最多 500 条，导出文件不超过 10 MB。</p>' +
-      '<div class="en-controls"><label class="field"><span>文献文件</span><input type="file" id="en-source" accept=".ris,.xml,.txt"></label>' +
+      '<div class="modal-body">' + guide +
+      '<div class="en-controls"><label class="field"><span>文献文件（最多 500 条，10 MB）</span><input type="file" id="en-source" accept="' + formats + '"></label>' +
       '<label class="field"><span>导入分类</span><select id="en-category">' + CATEGORIES.map(c => '<option>' + c + '</option>').join('') + '</select></label></div>' +
       (online ? '<label class="field en-files"><span>匹配 PDF（可选，多选，单个不超过 10 MB）</span><input type="file" id="en-pdfs" accept=".pdf" multiple></label>' +
         '<p class="en-help">按导出记录中的文件名、标题或 DOI 匹配。请在下方检查或修改，未分配的 PDF 不会上传。</p>' :
@@ -164,7 +176,7 @@
     if (showModal) showModal(html, { cls: 'en-modal' });
     else document.getElementById('modal-root').innerHTML = '<div class="modal-mask"><div class="modal en-modal" role="dialog" aria-modal="true">' + html + '</div></div>';
     const modal = document.querySelector('#modal-root .en-modal');
-    modal.setAttribute('aria-label', '从 EndNote 导入');
+    modal.setAttribute('aria-label', heading);
     const get = selector => modal.querySelector(selector);
     const source = get('#en-source'), category = get('#en-category'), pdfs = get('#en-pdfs');
     const preview = get('#en-preview'), count = get('#en-count'), submit = get('#en-submit'), message = get('#en-message');
@@ -218,7 +230,7 @@
       if (!file) return;
       source.disabled = reading = true;
       try {
-        rows = parse(await readBibliography(file));
+        rows = parse(await readBibliography(file), readZotero, file.name);
         classify(rows, S.list('papers'));
         matchFiles(rows, files);
         report('按 DOI 或标题与年份查重。重复或没有标题的记录会自动跳过。');

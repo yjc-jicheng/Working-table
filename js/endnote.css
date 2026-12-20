@@ -1,3 +1,10 @@
+.section-actions:has([data-action="zotero-import"]), .paper-import-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.paper-import-actions { justify-content: center; }
+.en-modal .en-guide { margin: 0 0 14px; color: var(--text-2); line-height: 1.65; font-size: 13px; }
+.en-guide strong { color: var(--text); }
 .modal.en-modal { max-width: 790px; }
 .en-modal .modal-head, .en-modal .modal-foot { flex-shrink: 0; }
 .en-modal .modal-foot { align-items: center; flex-wrap: wrap; }

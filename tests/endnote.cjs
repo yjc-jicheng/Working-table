@@ -2,8 +2,31 @@
 
 const assert = require('node:assert/strict');
 const { parse, classify, matchFiles, saveRow } = require('../js/endnote.js');
+const zotero = require('../js/zotero.js');
 
 async function check() {
+  const fromZotero = data => parse(JSON.stringify(data), zotero.parse, 'Zotero.json');
+  const refs = fromZotero([
+    { type: 'article-journal', title: '代谢分析', author: [{ family: 'Li', given: 'Ying' }, { literal: 'Lab A' }],
+      issued: { 'date-parts': [['2025', 2, 8]] }, 'container-title': 'Cell', DOI: '10.1234/MET',
+      abstract: '摘要', keyword: '代谢, 研究; 代谢' },
+    { type: 'article-journal', title: 'Translated title', DOI: 'https://doi.org/10.1234/met' },
+    { type: 'book', title: 'Book', issued: { literal: 'July 2018' }, URL: 'file:///Library/Private' },
+    { type: 'article', DOI: '10.1234/notitle' },
+    { itemType: 'attachment', title: 'Full text', path: 'files/1/full.pdf' }
+  ]);
+  assert.equal(refs.length, 4);
+  assert.deepEqual(refs[0].paper, {
+    title: '代谢分析', authors: 'Ying Li; Lab A', venue: 'Cell', year: 2025,
+    url: 'https://doi.org/10.1234/met', tags: ['代谢', '研究'], note: '摘要', read_state: '待读', rating: 0
+  });
+  assert.equal(refs[2].paper.url, '');
+  assert.equal(refs[2].paper.year, 2018);
+  classify(refs, [{ title: 'Different', doi: '10.1234/met' }]);
+  assert.deepEqual(refs.map(r => r.skip), ['重复', '重复', '', '缺少标题']);
+  assert.throws(() => fromZotero([]), /Zotero/);
+  assert.throws(() => parse('[', zotero.parse, 'invalid.json'), /JSON/);
+  assert.throws(() => fromZotero(Array(501).fill({ type: 'book', title: 'A' })), /500/);
   const entries = parse([
     'TY  - JOUR', 'AU  - Li, Ying', 'AU  - Jin, Xia', 'TI  - A study of', '  cell shape',
     'PY  - 2024/05/22', 'JO  - Journal A', 'KW  - cells; microscopy', 'KW  - cells',
@@ -52,6 +75,6 @@ async function check() {
   assert.equal(creates, 1);
   assert.equal(uploads, 2);
   assert.equal(entries[0].saved.attachments[0].id, 'pdf-1');
-  console.log('Passed EndNote import, duplicate detection, PDF matching and upload retry checks.');
+  console.log('Passed Zotero and EndNote import, duplicate detection, PDF matching and upload retry checks.');
 }
 check().catch(err => { console.error(err); process.exitCode = 1; });
