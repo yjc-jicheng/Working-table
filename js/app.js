@@ -5,6 +5,24 @@
   const Charts = window.LabCharts;
   const Theme = window.LabTheme;
   const Branding = window.LabBranding;
+  const ACCENT_PALETTES = [
+    { id: 'terracotta', title: '北大砖红 · 画廊纸白', desc: '温润宣纸底色与燕园赭红书签，经典学术编辑室质感', color: '#9E3324', bg: '#F6F4EF', side: '#EFECE5' },
+    { id: 'sage', title: '鼠尾草绿 · 静谧书房', desc: '植物标本馆般的宁静青绿与亚麻暖纸，久看不累', color: '#2A7B5F', bg: '#F3F6F3', side: '#EAEFE9' },
+    { id: 'indigo', title: '牛津靛蓝 · 科研蓝纸', desc: '理性克制的学院深靛与微冷白纸，适合数据与文献精读', color: '#2B507E', bg: '#F4F5F8', side: '#EAECEF' },
+    { id: 'amber', title: '暖琥珀 · 奶咖暖纸', desc: '午后书斋般的琥珀金棕与柔光米纸，松弛温暖', color: '#A8641C', bg: '#F7F4EE', side: '#F0EAE0' },
+    { id: 'graphite', title: '瑞士炭墨 · 极简素灰', desc: '低饱和度瑞士现代主义铅灰与纯净白卡，纯粹专注', color: '#262522', bg: '#F5F5F3', side: '#ECECE8' }
+  ];
+  function applyAccentTheme(prefs) {
+    const p = prefs || (S && S.preferences && S.preferences()) || {};
+    if (Theme && Theme.setSkin) Theme.setSkin('classic', null);
+    document.documentElement.setAttribute('data-theme', 'light');
+    document.documentElement.setAttribute('data-skin', 'classic');
+    const accent = ACCENT_PALETTES.some(function (x) { return x.id === p.accent; }) ? p.accent : 'terracotta';
+    document.documentElement.dataset.accent = accent;
+    const found = ACCENT_PALETTES.find(function (x) { return x.id === accent; }) || ACCENT_PALETTES[0];
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', found.bg);
+  }
   function workspacePage(workspace) {
     if (!S.isOnline() || !workspace) return '';
     const page = Branding.pageFor(workspace);
@@ -28,7 +46,7 @@
     // A school-specific URL gives Safari a new page-icon cache key after branding changes.
     if (goToWorkspacePage(S.workspace())) return;
     const personal = S.preferences();
-    Theme.setSkin(personal.skin, personal.accentColor);
+    applyAccentTheme(personal);
     document.documentElement.toggleAttribute('data-reduced-motion', Boolean(personal.reducedMotion));
 
   /* ---------- 认证适配器 ---------- */
@@ -80,7 +98,13 @@
     lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     unlock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.5-1.8"/>',
     shield: '<path d="M12 3 4.5 6.2v5.4c0 4.9 3.2 8.7 7.5 10.1 4.3-1.4 7.5-5.2 7.5-10.1V6.2z"/><path d="m9 12 2 2 4-4"/>',
-    chat: '<path d="M20.5 11.8c0 4-3.8 7.2-8.5 7.2-1.4 0-2.7-.3-3.8-.8L3.5 19.5l1.3-3.5c-.9-1.2-1.3-2.6-1.3-4.2 0-4 3.8-7.2 8.5-7.2s8.5 3.2 8.5 7.2z"/><path d="M8.5 11.8h.01M12 11.8h.01M15.5 11.8h.01"/>'
+    chat: '<path d="M20.5 11.8c0 4-3.8 7.2-8.5 7.2-1.4 0-2.7-.3-3.8-.8L3.5 19.5l1.3-3.5c-.9-1.2-1.3-2.6-1.3-4.2 0-4 3.8-7.2 8.5-7.2s8.5 3.2 8.5 7.2z"/><path d="M8.5 11.8h.01M12 11.8h.01M15.5 11.8h.01"/>',
+    bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.6.5 1.1 1.3 1.3 2.4h5c.2-1.1.7-1.9 1.3-2.4A6 6 0 0 0 12 3z"/>',
+    slides: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20l4-4 4 4M12 16v4M7 9h10M7 12h6"/>',
+    policy: '<path d="M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 7h7M8 11h7M8 15h4"/>',
+    thumb: '<path d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3zm0 0 4.2-6.3A1.8 1.8 0 0 1 14.5 6l-.7 4h5a2 2 0 0 1 2 2.3l-1.1 6A2 2 0 0 1 17.7 20H7"/>',
+    pin: '<path d="M12 17v5M8 3h8l-1 6 3 3v2H6v-2l3-3z"/>',
+    eye: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/>'
   };
   function icon(n, size) {
     return '<svg class="ni-icon" width="' + (size || 17) + '" height="' + (size || 17) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.home) + '</svg>';
@@ -147,6 +171,15 @@
   function isPIUser() {
     const me = AuthAdapter.current();
     return Boolean(S.can('manage') || (me && me.role === 'pi'));
+  }
+  function canManageLab() {
+    if (!S.isOnline()) return true;
+    const me = AuthAdapter.current();
+    const st = S.getState && S.getState();
+    return Boolean(isPIUser() || (st && st.permissions && st.permissions.canManageLab) || (me && (me.role === 'pi' || me.role === 'admin')));
+  }
+  function normPaperState(s) {
+    return { unread: '待读', reading: '略读', done: '精读' }[s] || (['待读', '略读', '精读'].indexOf(s) >= 0 ? s : '待读');
   }
   function scopePillHtml() {
     if (!S.isOnline()) return '<span class="scope-pill scope-private">' + icon('shield', 13) + '本地演示空间</span>';
@@ -250,42 +283,52 @@
     return S.list('logs').slice().sort(function (a, b) { return String(b.created_at || b.date || '').localeCompare(String(a.created_at || a.date || '')); });
   }
 
-  /* ---------- 导航 ---------- */
+  /* ---------- 导航与新模块状态 ---------- */
   const NAV = [
-    { group: '工作区', items: [
+    { num: '01', group: '工作区', items: [
       { id: 'overview', label: '总览', icon: 'home' },
       { id: 'daily', label: '每日上报', icon: 'edit' }
     ] },
-    { group: '研究管理', items: [
+    { num: '02', group: '研究管理', items: [
       { id: 'projects', label: '论文项目管理', icon: 'folder' },
       { id: 'tasks', label: '科研任务看板', icon: 'check' },
       { id: 'experiments', label: '实验记录', icon: 'flask' },
       { id: 'papers', label: '文献管理', icon: 'book' },
       { id: 'calendar', label: '科研日历', icon: 'calendar' }
     ] },
-    { group: '数据与复盘', items: [
+    { num: '03', group: '数据与复盘', items: [
       { id: 'analyses', label: '数据分析', icon: 'chart' },
       { id: 'reviews', label: '可视化复盘', icon: 'pie' }
     ] },
-    { group: '协作', items: [
+    { num: '04', group: '协作与讨论', items: [
       { id: 'mailbox', label: '通知与邮箱', icon: 'inbox' },
       { id: 'nudges', label: '互相催办', icon: 'bell' },
-      { id: 'protocols', label: '个人 Protocol', icon: 'file' },
-      { id: 'resources', label: '资料中心', icon: 'library' },
-      { id: 'wall', label: '吐槽与灵感墙', icon: 'spark' }
+      { id: 'ideas', label: '灵感墙', icon: 'bulb' },
+      { id: 'wall', label: '吐槽墙', icon: 'chat' }
     ] },
-    { group: '课题组', items: [
+    { num: '05', group: '知识与资产', items: [
+      { id: 'protocols', label: '课题组 Protocol', icon: 'file' },
+      { id: 'knowledge', label: '公共知识库', icon: 'library' },
+      { id: 'meetings', label: '组会 PPT', icon: 'slides' },
+      { id: 'rules', label: '规章制度', icon: 'policy' }
+    ] },
+    { num: '06', group: '课题组', items: [
       { id: 'members', label: '成员与权限', icon: 'users' },
       { id: 'settings', label: '设置', icon: 'settings' }
     ] }
   ];
+  const CORE_VIEWS = new Set(['overview', 'daily', 'mailbox', 'settings']);
   const TITLES = {
     overview: ['工作区', '总览'], daily: ['工作区', '每日上报'],
     projects: ['研究管理', '论文项目管理'], tasks: ['研究管理', '科研任务看板'],
     experiments: ['研究管理', '实验记录'],
     papers: ['研究管理', '文献管理'], calendar: ['研究管理', '科研日历'],
     analyses: ['数据与复盘', '数据分析'], reviews: ['数据与复盘', '可视化复盘'],
-    mailbox: ['协作', '通知与邮箱'], nudges: ['协作', '互相催办'], protocols: ['协作', '个人 Protocol'], resources: ['协作', '资料中心'], wall: ['协作', '吐槽与灵感墙'],
+    mailbox: ['协作与讨论', '通知与邮箱'], nudges: ['协作与讨论', '互相催办'],
+    ideas: ['协作与讨论', '灵感墙'], wall: ['协作与讨论', '吐槽墙'],
+    protocols: ['知识与资产', '课题组 Protocol'], knowledge: ['知识与资产', '公共知识库'],
+    meetings: ['知识与资产', '组会 PPT'], rules: ['知识与资产', '规章制度'],
+    resources: ['知识与资产', '资料中心'],
     members: ['课题组', '成员与权限'], settings: ['课题组', '设置']
   };
   function viewFromHash() {
@@ -308,7 +351,18 @@
     paperCategory: '全部',
     paperQuery: '',
     paperSort: 'recent',
-    wallFilter: '全部', moreOpen: false,
+    wallFilter: '全部',
+    ruleCategory: '全部',
+    ruleQuery: '',
+    knowledgeTab: '全部已发布',
+    knowledgeQuery: '',
+    meetingType: '全部',
+    meetingPresenter: '',
+    meetingQuery: '',
+    ideaDomain: '全部',
+    ideaStatus: '全部',
+    ideaSort: 'latest',
+    ideaQuery: '',
     experimentQuery: '',
     logScope: 'all',
     logLimit: 8,
@@ -320,6 +374,92 @@
     weeklyLoading: false
   };
 
+  const hub = {
+    rules: [], rulesTotalMembers: 0, rulesCanManage: false, rulesLoaded: false,
+    knowledge: [], knowledgePending: 0, knowledgeCanManage: false, knowledgeLoaded: false,
+    meetings: [], meetingsLoaded: false,
+    ideas: [], ideasLoaded: false,
+    wall: [], wallLoaded: false,
+    expandedRules: {},
+    openIdeaComments: {},
+    openWallComments: {},
+    ideaComposerOpen: true,
+    ideaComposeDomain: '空间多组学',
+    wallComposeAnon: true,
+    wallComposeMood: 'daily',
+    wallComposeAlias: ''
+  };
+
+  function hiddenViewSet() {
+    const raw = arr(S.preferences().hiddenViews);
+    const out = new Set();
+    raw.forEach(function (k) {
+      const key = k === 'analytics' ? 'analyses' : k === 'review' ? 'reviews' : String(k || '').trim();
+      if (key && !CORE_VIEWS.has(key)) out.add(key);
+    });
+    return out;
+  }
+
+  function loadRules(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { hub.rulesLoaded = true; return Promise.resolve(); }
+    return S.request('/api/rules').then(function (out) {
+      hub.rules = arr(out.rules);
+      hub.rulesTotalMembers = Number(out.totalMembers) || S.list('members').length || 1;
+      hub.rulesCanManage = Boolean(out.can_manage);
+      hub.rulesLoaded = true;
+      if (!quiet && state.view === 'rules' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () { hub.rulesLoaded = true; });
+  }
+  function loadKnowledge(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { hub.knowledgeLoaded = true; return Promise.resolve(); }
+    return S.request('/api/knowledge').then(function (out) {
+      hub.knowledge = arr(out.posts);
+      hub.knowledgePending = Number(out.pendingCount) || 0;
+      hub.knowledgeCanManage = Boolean(out.can_manage);
+      hub.knowledgeLoaded = true;
+      if (!quiet && state.view === 'knowledge' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () { hub.knowledgeLoaded = true; });
+  }
+  function loadMeetings(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { hub.meetingsLoaded = true; return Promise.resolve(); }
+    return S.request('/api/meetings').then(function (out) {
+      hub.meetings = arr(out.meetings);
+      hub.meetingsLoaded = true;
+      if (!quiet && state.view === 'meetings' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () { hub.meetingsLoaded = true; });
+  }
+  function loadIdeas(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { hub.ideasLoaded = true; return Promise.resolve(); }
+    return S.request('/api/ideas').then(function (out) {
+      hub.ideas = arr(out.ideas);
+      hub.ideasLoaded = true;
+      if (!quiet && state.view === 'ideas' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () { hub.ideasLoaded = true; });
+  }
+  function loadWall(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) { hub.wallLoaded = true; return Promise.resolve(); }
+    return S.request('/api/wall').then(function (out) {
+      hub.wall = arr(out.posts);
+      hub.wallLoaded = true;
+      if (!quiet && state.view === 'wall' && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else renderNav();
+    }).catch(function () { hub.wallLoaded = true; });
+  }
+  function loadHubAll(quiet) {
+    if (!S.isOnline() || !S.isAuthenticated()) return Promise.resolve();
+    return Promise.allSettled([loadRules(true), loadKnowledge(true), loadMeetings(true), loadIdeas(true), loadWall(true)]).then(function () {
+      if (['rules', 'knowledge', 'meetings', 'ideas', 'wall'].indexOf(state.view) >= 0 && !document.querySelector('#view input:focus, #view textarea:focus')) render();
+      else if (!quiet) renderNav();
+    });
+  }
+
+  function unackedMustReadCount() {
+    return hub.rules.filter(function (r) { return r.must_read && !r.acked_by_me; }).length;
+  }
   function navCount(id) {
     if (id === 'tasks') return S.list('tasks').filter(function (t) { return t.status !== 'done'; }).length;
     if (id === 'projects') return S.list('projects').length;
@@ -330,6 +470,14 @@
     if (id === 'mailbox') return mail.unread;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').filter(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }).length; }
     if (id === 'protocols') { const pa = pendingProtocolApprovals().length; return pa || S.list('protocols').length || null; }
+    if (id === 'rules') { const u = unackedMustReadCount(); return u > 0 ? u : (hub.rules.length || null); }
+    if (id === 'knowledge') {
+      if (canManageLab() && hub.knowledgePending > 0) return hub.knowledgePending;
+      return hub.knowledge.filter(function (p) { return p.status === 'approved'; }).length || null;
+    }
+    if (id === 'meetings') return hub.meetings.length || null;
+    if (id === 'ideas') return hub.ideas.length || null;
+    if (id === 'wall') return (S.isOnline() ? hub.wall.length : S.list('wall_posts').length) || null;
     return null;
   }
   function pendingProtocolApprovals() {
@@ -342,74 +490,28 @@
     if (id === 'mailbox') return mail.unread > 0;
     if (id === 'nudges') { const me = AuthAdapter.current(); return S.list('nudges').some(function (n) { return me && n.recipient_id === me.id && n.status === 'open'; }); }
     if (id === 'protocols') return pendingProtocolApprovals().length > 0;
+    if (id === 'rules') return unackedMustReadCount() > 0;
+    if (id === 'knowledge') return Boolean(canManageLab() && hub.knowledgePending > 0);
     return false;
   }
-  const navById = new Map(NAV.flatMap(g => g.items).map(it => [it.id, it]));
-  const sidebar = window.LabSidebar;
-  function pinnedViews() {
-    const ids = S.preferences().pinnedViews;
-    return sidebar.valid(ids) ? ids : sidebar.defaults;
-  }
+  const navById = new Map(NAV.flatMap(function (g) { return g.items; }).map(function (it) { return [it.id, it]; }));
   function navButton(id) {
-    const it = navById.get(id), active = state.view === id, count = navCount(id);
+    const it = navById.get(id);
+    if (!it) return '';
+    const active = state.view === id, count = navCount(id);
     return '<button type="button" class="nav-item' + (active ? ' active' : '') + '" ' + (active ? 'aria-current="page" ' : '') +
       'data-action="nav" data-view="' + id + '">' + icon(it.icon) + '<span>' + it.label + '</span>' +
       (count ? '<span class="ni-count' + (navUrgent(id) ? ' is-urgent' : '') + '">' + count + '</span>' : '') + '</button>';
   }
   function renderNav() {
-    const pins = pinnedViews(), more = sidebar.ids.filter(id => !pins.includes(id));
-    const selected = more.includes(state.view);
-    const expand = more.length ? '<button type="button" data-action="nav-more" class="nav-item nav-more' +
-      (selected && !state.moreOpen ? ' active' : '') + '" aria-controls="nav-extras" aria-expanded="' + state.moreOpen + '">' + icon('dots') +
-      '<span>更多功能' + (selected && !state.moreOpen ? ' · ' + navById.get(state.view).label : '') + '</span>' +
-      (more.some(navUrgent) ? '<i class="nav-alert" aria-label="有待处理事项"></i>' : '') + icon('right', 14) + '</button>' +
-      '<div id="nav-extras"' + (state.moreOpen ? '' : ' hidden') + '>' + more.map(navButton).join('') + '</div>' : '';
-    document.getElementById('nav').innerHTML = '<div class="nav-group">' + navButton('overview') +
-      '<div class="nav-group-title nav-pin-head">常用<button type="button" class="nav-manage" data-action="nav-config">编辑</button></div>' +
-      pins.map(navButton).join('') + '</div><div class="nav-tools">' + expand + navButton('settings') + '</div>';
-  }
-  function customizeNav() {
-    let pins = pinnedViews().slice();
-    showModal('<form id="pin-form" class="modal-form"><div class="modal-head"><h3>自定义侧栏</h3>' +
-      iconBtn('close', '关闭', 'data-action="close-modal"') + '</div><div class="modal-body"><p class="small muted">总览和设置始终保留。移出的功能可以在「更多功能」中找到。</p><div id="pin-list"></div></div>' +
-      '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-pin="reset">恢复默认</button><span class="grow"></span>' +
-      '<button type="button" class="btn" data-action="close-modal">取消</button><button class="btn btn-primary" type="submit">保存</button></div></form>');
-    const form = document.getElementById('pin-form'), list = form.querySelector('#pin-list');
-    function draw() {
-      const label = id => icon(navById.get(id).icon) + navById.get(id).label;
-      function move(id, action, text, disabled) {
-        return '<button type="button" class="pin-move" data-pin="' + action + '" data-key="' + id + '" aria-label="' + text + navById.get(id).label + '"' +
-          (disabled ? ' disabled' : '') + '>' + text + '</button>';
-      }
-      list.innerHTML = '<h4>常用 · ' + pins.length + '</h4>' + pins.map((id, i) => '<div class="pin-row"><span>' + label(id) + '</span>' +
-        move(id, 'up', '上移', !i) + move(id, 'down', '下移', i === pins.length - 1) + move(id, 'remove', '移出') + '</div>').join('') +
-        '<h4>更多功能</h4><div class="pin-choices">' + sidebar.ids.filter(id => !pins.includes(id)).map(id =>
-          '<button type="button" class="btn btn-sm" data-pin="add" data-key="' + id + '">' + icon('plus', 14) + navById.get(id).label + '</button>').join('') + '</div>';
-    }
-    draw();
-    form.addEventListener('click', e => {
-      const btn = e.target.closest('[data-pin]');
-      if (!btn) return;
-      const { pin, key } = btn.dataset, index = pins.indexOf(key);
-      if (pin === 'reset') pins = sidebar.defaults.slice();
-      else if (pin === 'add') pins.push(key);
-      else if (pin === 'remove') pins.splice(index, 1);
-      else pins.splice(index + (pin === 'up' ? -1 : 1), 0, pins.splice(index, 1)[0]);
-      draw();
-      const next = list.querySelector('[data-key="' + key + '"][data-pin="' + pin + '"]:enabled') || list.querySelector('[data-key="' + key + '"]:enabled');
-      if (next) next.focus();
-    });
-    form.onsubmit = async e => {
-      e.preventDefault();
-      const btn = form.querySelector('[type=submit]');
-      btn.disabled = true;
-      try {
-        await S.setPreferences({ pinnedViews: pins });
-        state.moreOpen = false;
-        if (form.isConnected) closeModal();
-        closeSidebar(); renderNav(); toast('侧栏已保存', 'success');
-      } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
-    };
+    const hidden = hiddenViewSet();
+    const html = NAV.map(function (g) {
+      const visible = g.items.filter(function (it) { return !hidden.has(it.id); });
+      if (!visible.length) return '';
+      return '<div class="nav-group"><div class="nav-group-title" data-num="' + esc(g.num) + '">' + esc(g.group) + '</div>' +
+        visible.map(function (it) { return navButton(it.id); }).join('') + '</div>';
+    }).join('');
+    document.getElementById('nav').innerHTML = html;
   }
   function renderMemberSwitch() {
     const me = AuthAdapter.current();
@@ -782,23 +884,24 @@
     return html;
   }
 
-  /* ---------- 视图：文献管理 ---------- */
+  /* ---------- 视图：文献管理 + EndNote 批量导入 ---------- */
   function viewPapers() {
     const all = S.list('papers');
     const q = state.paperQuery.trim().toLowerCase();
     const list = all.filter(function (p) {
-      const okFilter = state.paperFilter === '全部' || p.read_state === state.paperFilter;
+      const rs = normPaperState(p.read_state);
+      const okFilter = state.paperFilter === '全部' || rs === state.paperFilter;
       const okCategory = state.paperCategory === '全部' || (p.category || '待整理') === state.paperCategory;
-      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.note || '') + (p.category || '')).toLowerCase().indexOf(q) >= 0;
+      const okQuery = !q || (String(p.title || '') + (p.authors || '') + arr(p.tags).join('') + (p.venue || '') + (p.doi || '') + (p.note || '') + (p.abstract || '') + (p.category || '')).toLowerCase().indexOf(q) >= 0;
       return okFilter && okCategory && okQuery;
     });
     if (state.paperSort === 'year') list.sort(function (a, b) { return (Number(b.year) || 0) - (Number(a.year) || 0); });
     if (state.paperSort === 'rating') list.sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); });
-    let html = sectionHead('文献管理', '分类管理文献、记录阅读笔记、关联项目与任务形成知识积累',
-      '<button type="button" class="btn btn-sm" data-action="endnote-import">' + icon('upload', 14) + '导入 EndNote</button>' +
+    let html = sectionHead('文献管理', '分类管理文献、支持 EndNote (.ris / .enw / .xml / .bib) 批量查重导入与阅读笔记归档',
+      '<button type="button" class="btn btn-sm btn-pku" data-action="endnote-batch-open">' + icon('upload', 14) + 'EndNote 批量导入</button>' +
       '<button type="button" class="btn btn-sm" data-action="export-papers" ' + (all.length ? '' : 'disabled') + '>' + icon('download', 14) + '导出 CSV</button>' + addBtn('papers', '添加文献')) +
       '<div class="toolbar">' + chips('paper-filter', ['全部', '待读', '略读', '精读'].map(function (f) {
-        return { label: f, count: f === '全部' ? all.length : all.filter(function (p) { return p.read_state === f; }).length };
+        return { label: f, count: f === '全部' ? all.length : all.filter(function (p) { return normPaperState(p.read_state) === f; }).length };
       }), state.paperFilter) +
       '<select class="mini paper-category-select" data-state="paperCategory" aria-label="按分类筛选"><option value="全部">全部分类</option>' + ['待整理', '方法学', '综述', '课题相关', '必读文献', '其他'].map(function (category) {
         return '<option value="' + esc(category) + '" ' + (state.paperCategory === category ? 'selected' : '') + '>' + esc(category) + '</option>';
@@ -806,30 +909,354 @@
       '<select class="push" data-state="paperSort" aria-label="排序方式">' + [['recent', '按添加顺序'], ['year', '按年份'], ['rating', '按评分']].map(function (o) {
         return '<option value="' + o[0] + '" ' + (state.paperSort === o[0] ? 'selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select>' +
-      '<div class="search-box">' + icon('search', 15) + '<input type="search" id="paper-search" data-state="paperQuery" placeholder="搜索标题 / 作者 / 标签 / 笔记" value="' + esc(state.paperQuery) + '"></div></div>';
-    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有匹配的文献' : '文献库还是空的，添加第一篇文献', 'book', all.length ? '' : addBtn('papers', '添加文献')) + '</div>';
+      '<div class="search-box">' + icon('search', 15) + '<input type="search" id="paper-search" data-state="paperQuery" placeholder="搜索标题 / 作者 / DOI / 标签 / 笔记" value="' + esc(state.paperQuery) + '"></div></div>';
+    if (!list.length) return html + '<div class="card">' + empty(all.length ? '没有匹配的文献' : '文献库还是空的，可手动添加或从 EndNote 批量导入', 'book', all.length ? '' : '<div class="flex"><button type="button" class="btn btn-sm btn-pku" data-action="endnote-batch-open">' + icon('upload', 14) + 'EndNote 批量导入</button>' + addBtn('papers', '添加文献') + '</div>') + '</div>';
     html += '<div class="card table-card"><div class="table-scroll"><table class="table"><thead><tr><th style="width:30%">文献</th><th>分类 / 标签</th><th>关联项目</th><th>阅读状态</th><th>评分</th><th>笔记与文件</th><th aria-label="操作"></th></tr></thead><tbody>' +
       list.map(function (p) {
-        const url = safeUrl(p.url), editable = canEdit('papers', p), rating = Number(p.rating) || 0;
+        const url = safeUrl(p.url || p.doi), editable = canEdit('papers', p), rating = Number(p.rating) || 0, rs = normPaperState(p.read_state);
         const files = arr(p.attachments).map(function (file) {
           return '<button type="button" class="paper-file-link" data-action="download-paper-file" data-id="' + esc(p.id) + '" data-file-id="' + esc(file.id) + '" data-filename="' + esc(file.name) + '">' + icon('download', 12) + esc(file.name) + '</button>' +
             (editable ? '<button type="button" class="icon-btn sm" data-action="delete-paper-file" data-id="' + esc(p.id) + '" data-file-id="' + esc(file.id) + '" title="移除附件" aria-label="移除附件">' + icon('close', 12) + '</button>' : '');
         }).join('');
         const upload = editable && S.isOnline() ? '<div class="paper-upload-row"><select id="paper-kind-' + esc(p.id) + '" class="mini" aria-label="附件类型"><option value="pdf">PDF 文献</option><option value="note">阅读笔记</option><option value="report">阅读报告</option><option value="other">其他</option></select><button type="button" class="btn btn-sm" data-action="pick-paper-file" data-input-id="paper-file-' + esc(p.id) + '">' + icon('upload', 12) + '上传</button><input type="file" id="paper-file-' + esc(p.id) + '" class="visually-hidden paper-file-input" data-id="' + esc(p.id) + '" data-kind-select-id="paper-kind-' + esc(p.id) + '" accept=".pdf,.docx,.xlsx,.txt,.csv,.tsv"></div>' : '';
+        const noteText = p.note || p.abstract || '';
         return '<tr data-row-id="' + esc(p.id) + '"><td><div class="td-title">' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(p.title) + icon('link', 13) + '</a>' : esc(p.title)) + '</div>' +
-          '<div class="td-sub">' + esc([p.authors, p.year || '', p.venue].filter(Boolean).join(' · ')) + (p.shared_by ? ' · 分享自 ' + esc(p.shared_by) : '') + '</div></td>' +
+          '<div class="td-sub">' + esc([p.authors, p.year || '', p.venue, p.doi ? ('DOI: ' + p.doi) : ''].filter(Boolean).join(' · ')) + (p.shared_by ? ' · 分享自 ' + esc(p.shared_by) : '') + '</div></td>' +
           '<td><span class="badge b-purple">' + esc(p.category || '待整理') + '</span><div class="tag-row">' + arr(p.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></td>' +
           '<td class="small">' + esc(projectTitle(p.project_id)) + '</td>' +
           '<td><select class="paper-state mini" data-id="' + esc(p.id) + '" aria-label="阅读状态" ' + (editable ? '' : 'disabled') + '>' + ['待读', '略读', '精读'].map(function (s) {
-            return '<option ' + (p.read_state === s ? 'selected' : '') + '>' + s + '</option>';
+            return '<option ' + (rs === s ? 'selected' : '') + '>' + s + '</option>';
           }).join('') + '</select></td>' +
           '<td><div class="stars" role="group" aria-label="评分 ' + rating + ' / 5">' + [1, 2, 3, 4, 5].map(function (n) {
             return '<button type="button" class="star ' + (n <= rating ? 'on' : '') + '" ' + (editable ? 'data-action="rate-paper" data-id="' + esc(p.id) + '" data-value="' + n + '"' : 'disabled') + ' aria-label="' + n + ' 星">★</button>';
           }).join('') + '</div></td>' +
-          '<td><div class="td-note" title="' + esc(p.note || '') + '">' + esc(p.note || '—') + '</div><div class="paper-files">' + files + '</div>' + upload + '</td>' +
+          '<td><div class="td-note" title="' + esc(noteText) + '">' + esc(noteText || '—') + '</div><div class="paper-files">' + files + '</div>' + upload + '</td>' +
           '<td>' + (editable ? '<button type="button" class="btn btn-sm paper-share" data-action="share-paper" data-id="' + esc(p.id) + '">转发</button>' + rowActions('papers', p) : '') + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
     return html;
+  }
+  function normalizeBibDoi(raw) {
+    const s = String(raw || '').trim().replace(/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)/i, '').replace(/[.,;]+$/, '');
+    const m = s.match(/10\.\d{4,9}\/[^\s<>"'}]+/i);
+    return m ? m[0] : '';
+  }
+  function parseBibliographyText(text, fileName) {
+    const src = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!src) return [];
+    const ext = String(fileName || '').toLowerCase();
+    const mkEntry = function (f) {
+      const title = String(f.title || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!title) return null;
+      const yearMatch = String(f.year || '').match(/\b(18\d{2}|19\d{2}|20\d{2}|2100)\b/);
+      const year = yearMatch ? yearMatch[1] : '';
+      const doiVal = normalizeBibDoi(f.doi) || arr(f.urls).map(normalizeBibDoi).find(Boolean) || '';
+      const firstUrl = arr(f.urls).map(safeUrl).find(Boolean) || (doiVal ? 'https://doi.org/' + doiVal : '');
+      const tags = Array.from(new Set(arr(f.tags).flatMap(function (k) { return String(k || '').split(/[,;，；]/); }).map(function (k) { return k.trim(); }).filter(Boolean))).slice(0, 10);
+      const authors = arr(f.authors).map(function (a) { return String(a || '').replace(/\s+/g, ' ').trim(); }).filter(Boolean).join('; ').slice(0, 400);
+      return {
+        title: title,
+        authors: authors,
+        venue: String(f.venue || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+        year: year,
+        doi: doiVal,
+        abstract: String(f.abstract || '').replace(/\s+/g, ' ').trim().slice(0, 4000),
+        tags: tags,
+        url: firstUrl
+      };
+    };
+    // 1. EndNote XML
+    if (src.startsWith('<') || ext.endsWith('.xml')) {
+      if (/<!ENTITY\b/i.test(src)) throw new Error('安全限制：不支持含外部实体的 XML 文件');
+      const doc = new DOMParser().parseFromString(src, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) throw new Error('XML 解析失败，请确认是从 EndNote 导出的标准 XML 文件');
+      const records = Array.from(doc.getElementsByTagNameNS('*', 'record'));
+      return records.map(function (node) {
+        const all = function (tag) { return Array.from(node.getElementsByTagNameNS('*', tag)).map(function (el) { return (el.textContent || '').trim(); }).filter(Boolean); };
+        const first = function () { for (let i = 0; i < arguments.length; i++) { const v = all(arguments[i])[0]; if (v) return v; } return ''; };
+        return mkEntry({
+          title: first('title'),
+          authors: all('author'),
+          venue: first('full-title', 'secondary-title', 'periodical-title', 'alt-title'),
+          year: first('year', 'date'),
+          doi: first('electronic-resource-num', 'doi'),
+          abstract: first('abstract', 'notes'),
+          tags: all('keyword'),
+          urls: all('url')
+        });
+      }).filter(Boolean);
+    }
+    // 2. BibTeX (.bib or @article{...})
+    if (ext.endsWith('.bib') || /^@[a-zA-Z]+\s*\{/m.test(src)) {
+      const out = [];
+      const re = /@([a-zA-Z]+)\s*\{\s*([^,\s]*)\s*,/g;
+      let m;
+      while ((m = re.exec(src)) !== null) {
+        const type = m[1].toLowerCase();
+        if (type === 'comment' || type === 'preamble' || type === 'string') continue;
+        let idx = re.lastIndex, depth = 1;
+        while (idx < src.length && depth > 0) {
+          if (src[idx] === '{') depth++;
+          else if (src[idx] === '}') depth--;
+          idx++;
+        }
+        const body = src.slice(re.lastIndex, Math.max(re.lastIndex, idx - 1));
+        const fields = {};
+        let pos = 0;
+        while (pos < body.length) {
+          while (pos < body.length && /[\s,]/.test(body[pos])) pos++;
+          const km = body.slice(pos).match(/^([a-zA-Z0-9_-]+)\s*=\s*/);
+          if (!km) break;
+          const key = km[1].toLowerCase();
+          pos += km[0].length;
+          let valStr = '';
+          if (body[pos] === '{') {
+            let d = 1; pos++;
+            const st = pos;
+            while (pos < body.length && d > 0) {
+              if (body[pos] === '{') d++;
+              else if (body[pos] === '}') d--;
+              pos++;
+            }
+            valStr = body.slice(st, pos - 1);
+          } else if (body[pos] === '"') {
+            pos++;
+            const st = pos;
+            while (pos < body.length && !(body[pos] === '"' && body[pos - 1] !== '\\')) pos++;
+            valStr = body.slice(st, pos);
+            pos++;
+          } else {
+            const st = pos;
+            while (pos < body.length && body[pos] !== ',' && body[pos] !== '\n') pos++;
+            valStr = body.slice(st, pos).trim();
+          }
+          fields[key] = valStr.replace(/[{}]/g, '').trim();
+        }
+        const entry = mkEntry({
+          title: fields.title,
+          authors: (fields.author || '').split(/\s+and\s+/i),
+          venue: fields.journal || fields.booktitle || fields.publisher || '',
+          year: fields.year || fields.date || '',
+          doi: fields.doi || '',
+          abstract: fields.abstract || '',
+          tags: [fields.keywords || ''],
+          urls: [fields.url || '']
+        });
+        if (entry) out.push(entry);
+        re.lastIndex = idx;
+      }
+      if (out.length) return out;
+    }
+    // 3. EndNote Tagged (.enw / %0 %T %A ...)
+    if (/^%[0TAJD]\s+/m.test(src) || ext.endsWith('.enw') || ext.endsWith('.ciw')) {
+      const out = [];
+      let cur = null, lastTag = '';
+      const flushEnw = function () {
+        if (!cur) return;
+        const first = function () { for (let i = 0; i < arguments.length; i++) { const v = (cur[arguments[i]] || [])[0]; if (v) return v; } return ''; };
+        const entry = mkEntry({
+          title: first('T', 'B'),
+          authors: cur.A || [],
+          venue: first('J', 'B', 'S', 'I'),
+          year: first('D', '8'),
+          doi: first('R', 'M'),
+          abstract: (cur.X || cur.Z || []).join(' '),
+          tags: cur.K || [],
+          urls: cur.U || []
+        });
+        if (entry) out.push(entry);
+        cur = null;
+      };
+      src.split(/\r\n?|\n/).forEach(function (line) {
+        const tm = line.match(/^%([0-9A-Za-z~!@#$%^&*()])\s+(.*)$/);
+        if (tm) {
+          const tag = tm[1], valText = tm[2].trim();
+          if (tag === '0') { flushEnw(); cur = {}; }
+          if (!cur) cur = {};
+          lastTag = tag;
+          (cur[tag] || (cur[tag] = [])).push(valText);
+        } else if (cur && lastTag && line.trim()) {
+          const arrList = cur[lastTag];
+          arrList[arrList.length - 1] += ' ' + line.trim();
+        } else if (!line.trim() && cur && (cur.T || cur.A)) {
+          flushEnw();
+        }
+      });
+      flushEnw();
+      if (out.length) return out;
+    }
+    // 4. RIS / RefMan (TY  - ... ER  -)
+    const out = [];
+    let item = null, lastKey = '';
+    const flushRis = function () {
+      if (!item) return;
+      const first = function () { for (let i = 0; i < arguments.length; i++) { const v = (item[arguments[i]] || [])[0]; if (v) return v; } return ''; };
+      const entry = mkEntry({
+        title: first('TI', 'T1', 'CT', 'BT'),
+        authors: item.AU || item.A1 || item.A2 || [],
+        venue: first('JO', 'JF', 'T2', 'J2', 'JA', 'BT'),
+        year: first('PY', 'Y1', 'DA', 'YR'),
+        doi: first('DO', 'DI'),
+        abstract: first('AB', 'N2', 'N1'),
+        tags: item.KW || [],
+        urls: [].concat(item.UR || [], item.L1 || [], item.L2 || [])
+      });
+      if (entry) out.push(entry);
+      item = null;
+    };
+    src.split(/\r\n?|\n/).forEach(function (line) {
+      const rm = line.match(/^([A-Z][A-Z0-9])\s*-\s*(.*)$/);
+      if (rm) {
+        const key = rm[1], valText = rm[2].trim();
+        if (key === 'TY') { flushRis(); item = {}; }
+        if (key === 'ER') { flushRis(); return; }
+        if (!item) item = {};
+        lastKey = key;
+        (item[key] || (item[key] = [])).push(valText);
+      } else if (item && lastKey && line.trim()) {
+        const arrList = item[lastKey];
+        arrList[arrList.length - 1] += ' ' + line.trim();
+      }
+    });
+    flushRis();
+    return out;
+  }
+  async function decodeBibFile(file) {
+    if (file.size > 15 * 1024 * 1024) throw new Error('文献导出文件请控制在 15 MB 以内');
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (bytes[0] === 255 && bytes[1] === 254) return new TextDecoder('utf-16le').decode(buf);
+    if (bytes[0] === 254 && bytes[1] === 255) return new TextDecoder('utf-16be').decode(buf);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch (_) { return new TextDecoder('gb18030').decode(buf); }
+  }
+  function openEndnoteBatchModal() {
+    showModal(
+      '<div class="modal-head"><h3>' + icon('book', 18) + ' EndNote 文献批量导入</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+      '<div class="modal-body">' +
+        '<div class="en-batch-drop" id="enb-drop" tabindex="0" role="button" aria-label="拖拽或点击选择 EndNote 导出文件">' +
+          '<span class="enb-drop-icon">' + icon('upload', 22) + '</span>' +
+          '<div class="enb-drop-title">拖拽文献导出文件到此处，或 <span class="enb-browse">点击选择文件</span></div>' +
+          '<div class="enb-drop-sub">支持 <code>.ris</code> (RIS / RefMan) · <code>.enw</code> (EndNote Tagged) · <code>.xml</code> (EndNote XML) · <code>.bib</code> (BibTeX)，单次最多 500 篇</div>' +
+          '<input type="file" id="enb-file" class="visually-hidden" accept=".ris,.enw,.ciw,.xml,.bib,.txt">' +
+        '</div>' +
+        '<div id="enb-status" class="enb-status" hidden></div>' +
+        '<div id="enb-preview-wrap"></div>' +
+      '</div>' +
+      '<div class="modal-foot"><span id="enb-foot-info" class="small muted grow"></span><button type="button" class="btn" data-action="close-modal">取消</button>' +
+      '<button type="button" class="btn btn-primary" id="enb-submit" disabled>确认批量导入</button></div>',
+      { cls: 'modal-lg', focusSelector: '#enb-drop' }
+    );
+    const drop = document.getElementById('enb-drop'), fileInput = document.getElementById('enb-file');
+    const statusEl = document.getElementById('enb-status'), wrapEl = document.getElementById('enb-preview-wrap');
+    const footInfo = document.getElementById('enb-foot-info'), submitBtn = document.getElementById('enb-submit');
+    let parsedRows = [], submitting = false;
+    function classifyDuplicates(entries) {
+      const existing = S.list('papers');
+      const seenDoi = new Set(existing.map(function (p) { return normalizeBibDoi(p.doi || p.url).toLowerCase(); }).filter(Boolean));
+      const seenTitle = new Set(existing.map(function (p) { return String(p.title || '').trim().toLowerCase(); }).filter(Boolean));
+      return entries.slice(0, 500).map(function (entry) {
+        const dKey = String(entry.doi || '').toLowerCase();
+        const tKey = String(entry.title || '').trim().toLowerCase();
+        const isDup = Boolean((dKey && seenDoi.has(dKey)) || (tKey && seenTitle.has(tKey)));
+        if (!isDup) {
+          if (dKey) seenDoi.add(dKey);
+          if (tKey) seenTitle.add(tKey);
+        }
+        return { item: entry, duplicate: isDup, selected: !isDup };
+      });
+    }
+    function updateSummary() {
+      const selectedCount = parsedRows.filter(function (r) { return r.selected; }).length;
+      const dupCount = parsedRows.filter(function (r) { return r.duplicate; }).length;
+      const allCheck = document.getElementById('enb-check-all');
+      if (allCheck) {
+        const nonDup = parsedRows.filter(function (r) { return !r.duplicate; });
+        allCheck.checked = nonDup.length > 0 && nonDup.every(function (r) { return r.selected; });
+      }
+      footInfo.textContent = parsedRows.length ? ('已勾选 ' + selectedCount + ' / ' + parsedRows.length + ' 篇（自动识别重复 ' + dupCount + ' 篇）') : '';
+      submitBtn.disabled = submitting || selectedCount === 0;
+      submitBtn.textContent = submitting ? '正在导入…' : (selectedCount ? '确认批量导入 (' + selectedCount + ' 篇)' : '确认批量导入');
+    }
+    function renderTable() {
+      if (!parsedRows.length) { wrapEl.innerHTML = ''; updateSummary(); return; }
+      const dupCount = parsedRows.filter(function (r) { return r.duplicate; }).length;
+      const freshCount = parsedRows.length - dupCount;
+      wrapEl.innerHTML = '<div class="enb-bar">' +
+        '<label class="enb-all"><input type="checkbox" class="check" id="enb-check-all"><span>全选未重复文献（' + freshCount + ' 篇）</span></label>' +
+        '<div class="badge-row"><span class="badge b-green">可导入 ' + freshCount + '</span>' + (dupCount ? '<span class="badge b-amber">已存在重复 ' + dupCount + '</span>' : '') + '</div></div>' +
+        '<div class="enb-table-box"><table class="enb-table"><thead><tr><th style="width:38px"></th><th>文献标题 / 作者</th><th style="width:24%">期刊 · 年份</th><th style="width:94px">查重状态</th></tr></thead><tbody>' +
+        parsedRows.map(function (r, idx) {
+          const it = r.item;
+          return '<tr class="' + (r.duplicate ? 'is-dup' : '') + '">' +
+            '<td><input type="checkbox" class="check" data-enb-idx="' + idx + '" ' + (r.selected ? 'checked' : '') + '></td>' +
+            '<td><div class="enb-row-title">' + esc(it.title) + '</div><div class="enb-row-sub">' + esc([it.authors, it.doi ? ('DOI: ' + it.doi) : ''].filter(Boolean).join(' · ') || '未注明作者') + '</div></td>' +
+            '<td class="enb-row-meta">' + esc([it.venue, it.year].filter(Boolean).join(' · ') || '—') + '</td>' +
+            '<td>' + (r.duplicate ? '<span class="badge b-amber">重复跳过</span>' : '<span class="badge b-green">可导入</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      updateSummary();
+    }
+    async function handleFile(file) {
+      if (!file) return;
+      statusEl.hidden = false;
+      statusEl.className = 'enb-status';
+      statusEl.textContent = '正在解析「' + file.name + '」…';
+      try {
+        const text = await decodeBibFile(file);
+        const entries = parseBibliographyText(text, file.name);
+        if (!entries.length) throw new Error('未能从该文件中识别出文献条目，请确认文件为 .ris / .enw / .xml / .bib 格式');
+        parsedRows = classifyDuplicates(entries);
+        statusEl.className = 'enb-status ok';
+        statusEl.textContent = '已从「' + file.name + '」解析出 ' + parsedRows.length + ' 篇文献' + (entries.length > 500 ? '（单批截取前 500 篇）' : '') + '，系统已按 DOI 与标题自动查重。';
+        renderTable();
+      } catch (err) {
+        parsedRows = [];
+        renderTable();
+        statusEl.className = 'enb-status err';
+        statusEl.textContent = err.message || '解析失败，请检查文件格式';
+      }
+    }
+    drop.addEventListener('click', function () { fileInput.click(); });
+    drop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+    drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('is-dragover'); });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('is-dragover'); });
+    drop.addEventListener('drop', function (e) {
+      e.preventDefault(); drop.classList.remove('is-dragover');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleFile(f);
+    });
+    fileInput.addEventListener('change', function () { const f = fileInput.files && fileInput.files[0]; fileInput.value = ''; if (f) handleFile(f); });
+    wrapEl.addEventListener('change', function (e) {
+      const t = e.target;
+      if (t.id === 'enb-check-all') {
+        parsedRows.forEach(function (r) { if (!r.duplicate) r.selected = t.checked; });
+        renderTable();
+      } else if (t.dataset.enbIdx !== undefined) {
+        const row = parsedRows[Number(t.dataset.enbIdx)];
+        if (row) { row.selected = t.checked; updateSummary(); }
+      }
+    });
+    submitBtn.addEventListener('click', async function () {
+      const selected = parsedRows.filter(function (r) { return r.selected; }).map(function (r) { return r.item; });
+      if (!selected.length || submitting) return;
+      submitting = true; updateSummary();
+      try {
+        if (S.isOnline()) {
+          const out = await S.request('/api/papers/batch', { method: 'POST', body: { items: selected } });
+          await S.refresh();
+          closeModal();
+          render();
+          toast('成功导入 ' + (out.importedCount || 0) + ' 篇文献' + (out.skippedCount ? '（自动跳过重复 ' + out.skippedCount + ' 篇）' : ''), 'success');
+        } else {
+          selected.forEach(function (it) { S.create('papers', Object.assign({ category: '待整理', read_state: '待读', rating: 0, note: it.abstract || '' }, it)); });
+          closeModal();
+          render();
+          toast('已批量导入 ' + selected.length + ' 篇文献', 'success');
+        }
+      } catch (err) {
+        submitting = false; updateSummary();
+        toast('批量导入失败：' + (err && err.message ? err.message : '请稍后重试'), 'error');
+      }
+    });
   }
   function exportPapersCsv() {
     const cell = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
@@ -907,17 +1334,17 @@
     const planned = inRange.length, done = inRange.filter(function (e) { return e.done; }).length;
     const unit = month ? '月' : '周', maxPerCell = month ? 3 : 20;
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-    let html = sectionHead('科研日历', '双击日期空白处新建日程，触屏轻点即可。点已有日程可编辑。', addBtn('events', '新建日程')) +
+    let html = sectionHead('科研日历', '双击日期即可快速添加日程；点击已有日程可编辑修改', addBtn('events', '新建日程')) +
       '<div class="card"><div class="cal-bar"><div class="flex">' + iconBtn('left', '上一' + unit, 'data-action="cal-prev"') +
       '<button type="button" class="btn btn-sm" data-action="cal-today">' + (month ? '本月' : '本周') + '</button>' + iconBtn('right', '下一' + unit, 'data-action="cal-next"') +
-      '<span class="cal-title">' + title + '</span></div>' +
+      '<span class="cal-title">' + title + '</span><span class="cal-dbl-hint">双击日期即可快速添加日程</span></div>' +
       '<div class="flex"><span class="small muted">计划 ' + planned + ' 项 · 完成 ' + done + ' 项</span>' +
       chips('cal-mode', [{ label: '周', value: 'week' }, { label: '月', value: 'month' }], state.calMode) + '</div></div>' +
       '<div class="cal-grid ' + (month ? 'month' : 'week') + '">' + weekdays.map(function (w) { return '<div class="cal-head">周' + w + '</div>'; }).join('') +
       days.map(function (d, i) {
         const list = evs.filter(function (e) { return e.date === d; });
         const isToday = d === today(), outside = month && d.slice(0, 7) !== focusMonth;
-        return '<div class="cal-cell ' + (isToday ? 'today ' : '') + (outside ? 'outside' : '') + '" tabindex="0" role="group" data-calendar-date="' + d + '" aria-label="' + d + '，按回车新建日程"><div class="cc-head"><span class="cc-num"><span class="cc-wd">周' + weekdays[i % 7] + ' </span>' + (+d.slice(8, 10)) + (isToday ? '<em>今天</em>' : '') + '</span>' +
+        return '<div class="cal-cell ' + (isToday ? 'today ' : '') + (outside ? 'outside' : '') + '" tabindex="0" role="group" data-calendar-date="' + d + '" aria-label="' + d + '，双击或按回车新建日程"><div class="cc-head"><span class="cc-num"><span class="cc-wd">周' + weekdays[i % 7] + ' </span>' + (+d.slice(8, 10)) + (isToday ? '<em>今天</em>' : '') + '</span><span class="cc-dbl-tip" aria-hidden="true">双击添加</span>' +
           '</div>' +
           list.slice(0, maxPerCell).map(function (e) {
             const cls = 'cal-ev tone-' + eventTone(e.type) + (e.done ? ' done' : '');
@@ -1258,7 +1685,7 @@
         '</div>' +
         '<div class="mail-body">' + esc(sel.body || '') + '</div>' +
         ((hasNudgeJump || hasProtoJump) ? '<div class="mr-foot">' +
-          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (hasNudgeJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往个人 Protocol' + icon('arrow', 13) + '</button>' : '') +
+          (hasProtoJump ? '<button type="button" class="btn btn-sm ' + (hasNudgeJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="protocols">前往课题组 Protocol' + icon('arrow', 13) + '</button>' : '') +
           (hasNudgeJump ? '<button type="button" class="btn btn-sm ' + (hasProtoJump ? 'btn-ghost' : 'btn-primary') + '" data-action="nav" data-view="nudges">前往互相催办' + icon('arrow', 13) + '</button>' : '') +
         '</div>' : '');
     })() : '<div class="mr-empty">' +
@@ -1360,7 +1787,7 @@
     const me = S.currentUser() || {}, mine = S.list('protocols').slice().sort(function (a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
     const catalog = S.list('protocol_catalog').filter(function (p) { return !mine.some(function (own) { return own.id === p.id; }); });
     const requests = S.list('protocol_access_requests'), manage = S.can('manage');
-    let html = sectionHead('个人 Protocol', '你上传的内容仅自己可见；PI 可查看全组，下载他人的内容需上传者与 PI 双重批准。', addBtn('protocols', '新建 Protocol'));
+    let html = sectionHead('课题组 Protocol', '你上传的内容仅自己可见；PI 可查看全组，下载他人的内容需上传者与 PI 双重批准。', addBtn('protocols', '新建 Protocol'));
     const filesFor = function (protocol, editable) {
       const files = arr(protocol.attachments).map(function (file) {
         return '<button type="button" class="paper-file-link" data-action="download-protocol-file" data-id="' + esc(protocol.id) + '" data-file-id="' + esc(file.id) + '" data-filename="' + esc(file.name) + '">' + icon('download', 12) + esc(file.name) + '</button>' +
@@ -1399,36 +1826,1323 @@
     return html;
   }
 
-  function viewWall() {
-    const categories = ['科研脑洞', '实验翻车', '今日进度', '生活碎碎念'];
-    const colors = ['rose', 'mint', 'lavender', 'butter', 'sky'];
-    const all = S.list('wall_posts').slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
-    const posts = all.filter(function (post) { return state.wallFilter === '全部' || post.category === state.wallFilter; });
-    const ideas = state.wallFilter === '科研脑洞';
-    let html = sectionHead(ideas ? '灵感墙' : '课题组吐槽墙', ideas ? '这里汇集了所有科研脑洞。贴出想法，邀请组员一起讨论。' : '记录日常，分享好消息，聊聊实验进展。仅组内可见。',
-      '<button type="button" class="btn btn-sm" data-action="wall-pick">随机看看</button>' +
-      '<button type="button" class="btn btn-primary btn-sm" data-action="wall-filter" data-value="' + (ideas ? '全部' : '科研脑洞') + '">' + icon(ideas ? 'chat' : 'spark', 15) + (ideas ? '全部纸条' : '灵感墙') + '</button>');
-    html += '<form id="wall-form" class="wall-compose card"><div class="wall-compose-head"><div><h3>' + (ideas ? '分享一个灵感' : '贴一张新纸条') + '</h3><p class="small muted">每条都可以选实名或匿名。匿名显示不带作者姓名。</p></div><span class="wall-doodle">✦</span></div>' +
-      '<label class="field full"><span>写点什么</span><textarea name="content" rows="3" maxlength="400" required placeholder="' + (ideas ? '想研究什么问题？打算怎样验证？' : '比如：今天终于找到了那个总是跑偏的参数…') + '"></textarea><small class="field-hint">最多 400 字</small></label>' +
-      '<div class="wall-compose-options"><label class="field"><span>心情</span><select name="category">' + categories.map(function (c) { return '<option' + (c === state.wallFilter || (state.wallFilter === '全部' && c === '生活碎碎念') ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
-      '<label class="field"><span>纸条颜色</span><select name="color">' + colors.map(function (c) { return '<option value="' + c + '">' + ({ rose: '樱花粉', mint: '薄荷绿', lavender: '薰衣草', butter: '奶油黄', sky: '晴空蓝' }[c]) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="wall-anon"><input type="checkbox" name="anonymous" checked><span>匿名发布</span></label><button class="btn btn-primary" type="submit">贴上墙</button></div></form>' +
-      '<div class="wall-filter-row">' + chips('wall-filter', ['全部'].concat(categories).map(label => ({ label })), state.wallFilter) + '<span class="small muted">' + posts.length + ' 张纸条</span></div>';
-    if (!posts.length) return html + '<div class="card wall-empty"><div class="wall-doodle">☁</div><strong>墙上还很空</strong><span class="small muted">写下第一张纸条，让今天留下点痕迹。</span></div>';
-    html += '<div class="wall-grid">' + posts.map(function (post, index) {
-      const reactions = arr(post.reactions), emojis = ['❤️', '😂', '👏', '🧪', '💡', '🌱'];
-      const buttons = emojis.map(function (emoji) {
-        const current = reactions.find(function (r) { return r.emoji === emoji; });
-        return '<button type="button" class="wall-reaction ' + (current && current.reacted ? 'is-active' : '') + '" data-action="wall-react" data-id="' + esc(post.id) + '" data-emoji="' + emoji + '" aria-label="回应 ' + emoji + '">' + emoji + '<span>' + Number(current && current.count || 0) + '</span></button>';
-      }).join('');
-      return '<article class="wall-note wall-' + esc(post.color || 'butter') + '" style="--note-tilt:' + ((index % 3) - 1) * .7 + 'deg" data-row-id="' + esc(post.id) + '"><div class="wall-note-top"><span class="badge">' + esc(post.category || '生活碎碎念') + '</span>' + discussion.tools(post) + '</div><p class="wall-note-content">' + esc(post.content || '') + '</p><div class="wall-note-meta"><span>— ' + esc(post.display_author || '匿名成员') + '</span><time>' + fmt(post.created_at) + '</time></div><div class="wall-reactions">' + buttons + '</div>' + discussion.link(post) + '</article>';
+  /* ---------- 模块 A：规章制度 (#/rules) ---------- */
+  const RULE_CATEGORIES = ['实验室安全', '日常考勤与请假', '仪器与试剂管理', '数据与代码规范', '财务与报销', '通用制度'];
+  const RULE_PRESETS = [
+    {
+      label: '实验室安全准入',
+      title: '实验室安全准入与危化品操作规范',
+      category: '实验室安全',
+      version: '1.0',
+      pinned: true,
+      must_read: true,
+      content: '一、安全准入要求\n1. 新入组成员须完成学校与院系实验室安全培训并通过考核后，方可申请门禁及实验台位权限。\n2. 进入湿实验区必须规范穿戴实验服、护目镜及防护手套，严禁在实验区内饮食或存放个人食物。\n\n二、危化品与生物安全\n1. 易燃易爆、剧毒及管制类试剂严格执行「双人双锁、领用登记」制度，用毕立即归位。\n2. 有机废液、医疗锐器与生物垃圾须分类投入指定回收桶，严禁混放或直排下水道。\n\n三、夜间与离场检查\n1. 开展过夜反应或高温高压实验须提前报备并在仪器旁张贴运行说明卡（注明负责人及联系电话）。\n2. 最后离开实验室的成员须确认水、电、气、门窗及超净台紫外灯状态安全。'
+    },
+    {
+      label: '日常考勤与组会',
+      title: '课题组日常考勤、学术组会与请假制度',
+      category: '日常考勤与请假',
+      version: '1.0',
+      pinned: true,
+      must_read: true,
+      content: '一、日常科研作息\n1. 鼓励规律作息与专注科研，工作日核心协作时段保持组内沟通顺畅，每日或每周按时在工作台完成科研进展上报。\n\n二、组会与学术汇报\n1. 全体成员按时参加每周固定学术组会；轮值汇报人请提前在工作台「组会 PPT」模块归档汇报幻灯片或 PDF。\n2. 文献精读与课题进展汇报应突出科学问题、关键数据质控与下一步验证计划。\n\n三、请假与外出报备\n1. 因病、因事或外出参加学术会议无法到岗/参会者，请至少提前 1 天向 PI 说明并安排好在研实验交接。'
+    },
+    {
+      label: '数据与代码归档',
+      title: '原始测序数据、实验记录与分析代码归档规范',
+      category: '数据与代码规范',
+      version: '1.0',
+      pinned: false,
+      must_read: true,
+      content: '一、原始数据管理\n1. 所有高通量测序原始数据（FASTQ/BAM）、显微成像原图及质谱原始文件须在产出 7 日内备份至课题组存储服务器指定课题目录，严禁仅保存在个人笔记本电脑。\n2. 目录命名统一采用「YYYYMMDD_项目简称_样本批次_负责人」格式，并附带 README 与样本元数据表。\n\n二、代码复现与论文归档\n1. 论文投稿及发表前，所有统计与生信分析脚本须整理至组内代码仓库，确保环境配置（conda/renv/docker）与图表生成一键可复现。\n2. 毕业或离组前须完成实验记录本、样本库存清单、电子数据与代码资产的完整交接。'
+    },
+    {
+      label: '采购与财务报销',
+      title: '试剂耗材申购与科研财务报销细则',
+      category: '财务与报销',
+      version: '1.0',
+      pinned: false,
+      must_read: false,
+      content: '一、试剂与耗材申购\n1. 申购前请先核查组内公共库存，避免重复购买；大额试剂或定制芯片需提前与 PI 沟通确认预算科目。\n2. 到货后及时验货入库，做好冻存位置与批号登记。\n\n二、发票与报销规范\n1. 增值税发票抬头、纳税人识别号须严格按学校财务处标准开具，并附正规采购清单、订单截图及支付凭证。\n2. 每月集中提交当月报销单据，跨学期票据请勿积压以免逾期失效。'
+    }
+  ];
+
+  function viewRules() {
+    const canManage = canManageLab() || hub.rulesCanManage;
+    const all = hub.rules.slice().sort(function (a, b) {
+      if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
+      return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''));
+    });
+    const q = state.ruleQuery.trim().toLowerCase();
+    const list = all.filter(function (r) {
+      const okCat = state.ruleCategory === '全部' || r.category === state.ruleCategory;
+      const okQ = !q || (String(r.title || '') + ' ' + String(r.category || '') + ' ' + String(r.content || '')).toLowerCase().indexOf(q) >= 0;
+      return okCat && okQ;
+    });
+    const mustReadAll = all.filter(function (r) { return r.must_read; });
+    const mustReadAcked = mustReadAll.filter(function (r) { return r.acked_by_me; }).length;
+    const totalMembers = Math.max(1, hub.rulesTotalMembers || S.list('members').length || 1);
+
+    let html = sectionHead(
+      '规章制度',
+      '课题组安全准入、日常协作、数据资产归档与财务规范手册；必读制度请阅读后点击确认知晓。',
+      canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="rule-new">' + icon('plus', 14) + '发布规章制度</button>' : ''
+    );
+
+    html += '<div class="hub-summary-strip card tight block">' +
+      '<div class="hss-item"><span class="hss-label">现行规章制度</span><strong class="hss-val">' + all.length + ' 项</strong></div>' +
+      '<div class="hss-sep"></div>' +
+      '<div class="hss-item"><span class="hss-label">必读制度确认进度</span><strong class="hss-val">' + mustReadAcked + ' / ' + mustReadAll.length + ' 项已确认</strong></div>' +
+      '<div class="hss-sep"></div>' +
+      '<div class="hss-item grow"><span class="hss-note">' + (mustReadAll.length > mustReadAcked ? '<span class="badge b-amber">待确认 ' + (mustReadAll.length - mustReadAcked) + ' 项必读制度</span> 请仔细阅读下方标有「必读」的制度条款并确认知晓' : '<span class="badge b-green">✓ 全部必读制度已确认</span> 感谢遵守课题组规范，共同维护安全有序的科研环境') + '</span></div>' +
+    '</div>';
+
+    html += '<div class="toolbar">' +
+      chips('rule-cat', ['全部'].concat(RULE_CATEGORIES).map(function (c) {
+        return { label: c, count: c === '全部' ? all.length : all.filter(function (r) { return r.category === c; }).length };
+      }), state.ruleCategory) +
+      '<div class="search-box push">' + icon('search', 15) + '<input type="search" id="rule-search" data-state="ruleQuery" placeholder="搜索制度标题或条款内容" value="' + esc(state.ruleQuery) + '"></div>' +
+    '</div>';
+
+    if (!hub.rulesLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载规章制度…</div></div>';
+    if (!list.length) {
+      return html + '<div class="card">' + empty(all.length ? '当前筛选条件下没有匹配的制度条款' : '暂未发布规章制度，PI 或管理员可使用预设模板一键创建', 'policy',
+        (!all.length && canManage) ? '<button type="button" class="btn btn-primary btn-sm" data-action="rule-new">' + icon('plus', 14) + '发布第一项规章制度</button>' : '') + '</div>';
+    }
+
+    html += '<div class="rules-list">' + list.map(function (r) {
+      const ackCount = Number(r.ack_count) || 0;
+      const pct = Math.min(100, Math.round(ackCount / totalMembers * 100));
+      const isLong = String(r.content || '').length > 320;
+      const expanded = Boolean(hub.expandedRules[r.id]);
+      const displayContent = (!isLong || expanded) ? String(r.content || '') : (String(r.content || '').slice(0, 320) + '…');
+      return '<article class="card rule-card' + (r.pinned ? ' is-pinned' : '') + (r.must_read && !r.acked_by_me ? ' needs-ack' : '') + '" data-row-id="' + esc(r.id) + '">' +
+        '<div class="card-top">' +
+          '<div class="ct-main">' +
+            '<div class="badge-row">' +
+              (r.pinned ? '<span class="badge b-pku">' + icon('pin', 12) + '置顶</span>' : '') +
+              (r.must_read ? '<span class="badge b-amber">必读制度</span>' : '') +
+              '<span class="badge b-gray">' + esc(r.category || '通用制度') + '</span>' +
+              '<span class="rule-ver">v' + esc(r.version || '1.0') + '</span>' +
+              (r.acked_by_me ? '<span class="badge b-green">✓ 已确认阅读</span>' : '') +
+            '</div>' +
+            '<h3 class="rule-title">' + esc(r.title) + '</h3>' +
+            '<div class="small muted">发布人：' + esc(r.author_name || '课题组管理员') + ' · 更新于 ' + fmt(r.updated_at || r.created_at) + '</div>' +
+          '</div>' +
+          (canManage ? '<span class="row-actions">' +
+            iconBtn('edit', '编辑制度', 'data-action="rule-edit" data-id="' + esc(r.id) + '"') +
+            iconBtn('trash', '删除制度', 'data-action="rule-del" data-id="' + esc(r.id) + '"', 'danger') +
+          '</span>' : '') +
+        '</div>' +
+        '<div class="rule-body">' + esc(displayContent) + '</div>' +
+        (isLong ? '<div class="rule-expand-row"><button type="button" class="link" data-action="rule-toggle-expand" data-id="' + esc(r.id) + '">' + (expanded ? '收起正文' : '展开阅读全文') + '</button></div>' : '') +
+        '<div class="rule-foot">' +
+          '<div class="rule-progress-wrap">' +
+            '<div class="rule-progress-meta"><span>全组阅读确认进度</span><strong>' + ackCount + ' / ' + totalMembers + ' 人已确认阅读</strong></div>' +
+            '<div class="progress-track"><div class="progress-fill ' + (pct >= 100 ? 'done' : '') + '" style="width:' + pct + '%"></div></div>' +
+          '</div>' +
+          '<div class="rule-ack-cta">' +
+            (r.acked_by_me
+              ? '<span class="rule-acked-pill">' + icon('ok', 15) + '已确认知晓</span>'
+              : '<button type="button" class="btn btn-sage btn-sm" data-action="rule-ack" data-id="' + esc(r.id) + '">' + icon('ok', 14) + '我已阅读并知晓</button>') +
+          '</div>' +
+        '</div>' +
+      '</article>';
     }).join('') + '</div>';
     return html;
   }
 
-  /* ---------- 视图：设置 ---------- */
+  function openRuleModal(ruleId) {
+    const existing = ruleId ? hub.rules.find(function (r) { return r.id === ruleId; }) : null;
+    const item = existing || { title: '', category: '实验室安全', version: '1.0', pinned: false, must_read: true, content: '' };
+    const presetsHtml = existing ? '' : (
+      '<div class="preset-strip"><span class="preset-label">快速套用模板：</span>' +
+      RULE_PRESETS.map(function (p, idx) {
+        return '<button type="button" class="chip" data-rule-preset="' + idx + '">' + esc(p.label) + '</button>';
+      }).join('') + '</div>'
+    );
+    showModal(
+      '<form id="rule-modal-form" class="modal-form" data-id="' + esc(ruleId || '') + '">' +
+        '<div class="modal-head"><h3>' + icon('policy', 18) + ' ' + (existing ? '编辑规章制度' : '发布规章制度') + '</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          presetsHtml +
+          '<div class="form-grid">' +
+            '<label class="field full"><span>制度标题<i class="req">*</i></span><input type="text" name="title" maxlength="200" required placeholder="例如：实验室安全准入与危化品管理规范" value="' + esc(item.title) + '"></label>' +
+            '<label class="field"><span>制度分类</span><select name="category">' + RULE_CATEGORIES.map(function (c) {
+              return '<option value="' + esc(c) + '" ' + (item.category === c ? 'selected' : '') + '>' + esc(c) + '</option>';
+            }).join('') + '</select></label>' +
+            '<label class="field"><span>版本号</span><input type="text" name="version" maxlength="20" placeholder="1.0" value="' + esc(item.version || '1.0') + '"></label>' +
+            '<div class="field full rule-checks-row">' +
+              '<label class="inline-check"><input type="checkbox" class="check" name="pinned" ' + (item.pinned ? 'checked' : '') + '><span>置顶展示</span></label>' +
+              '<label class="inline-check"><input type="checkbox" class="check" name="must_read" ' + (item.must_read ? 'checked' : '') + '><span>设为全员必读（要求成员点击「我已阅读并知晓」）</span></label>' +
+            '</div>' +
+            '<label class="field full"><span>制度正文条款<i class="req">*</i></span><textarea name="content" rows="10" required placeholder="请按章节清晰列出具体制度要求…">' + esc(item.content) + '</textarea></label>' +
+          '</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">' + (existing ? '保存更新' : '正式发布') + '</button></div>' +
+      '</form>',
+      { cls: 'modal-lg' }
+    );
+    const form = document.getElementById('rule-modal-form');
+    form.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-rule-preset]');
+      if (!btn) return;
+      const p = RULE_PRESETS[Number(btn.dataset.rulePreset)];
+      if (!p) return;
+      form.elements.title.value = p.title;
+      form.elements.category.value = p.category;
+      form.elements.version.value = p.version;
+      form.elements.pinned.checked = Boolean(p.pinned);
+      form.elements.must_read.checked = Boolean(p.must_read);
+      form.elements.content.value = p.content;
+      toast('已填入「' + p.label + '」模板，可按需修改后发布');
+    });
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const payload = {
+        title: form.elements.title.value.trim(),
+        category: form.elements.category.value,
+        version: form.elements.version.value.trim() || '1.0',
+        pinned: form.elements.pinned.checked,
+        must_read: form.elements.must_read.checked,
+        content: form.elements.content.value.trim()
+      };
+      if (!payload.title || !payload.content) { toast('请填写制度标题与正文条款', 'error'); return; }
+      const btn = form.querySelector('[type="submit"]');
+      btn.disabled = true; btn.textContent = '保存中…';
+      try {
+        if (S.isOnline()) {
+          if (ruleId) await S.request('/api/rules/' + encodeURIComponent(ruleId), { method: 'PATCH', body: payload });
+          else await S.request('/api/rules', { method: 'POST', body: payload });
+          await loadRules(true);
+        } else {
+          if (ruleId) Object.assign(existing, payload, { updated_at: new Date().toISOString() });
+          else hub.rules.unshift(Object.assign({ id: 'rul_' + Date.now(), acked_by_me: false, ack_count: 0, author_name: (AuthAdapter.current() || {}).name || 'PI', created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, payload));
+        }
+        closeModal();
+        render();
+        toast(ruleId ? '规章制度已更新' : '规章制度已发布', 'success');
+      } catch (err) {
+        btn.disabled = false; btn.textContent = existing ? '保存更新' : '正式发布';
+        toast('保存失败：' + (err.message || '请重试'), 'error');
+      }
+    });
+  }
+
+  function rulesClick(a, el) {
+    if (a === 'rule-cat') { state.ruleCategory = el.dataset.value; render(); return true; }
+    if (a === 'rule-new') { openRuleModal(null); return true; }
+    if (a === 'rule-edit') { openRuleModal(el.dataset.id); return true; }
+    if (a === 'rule-toggle-expand') { hub.expandedRules[el.dataset.id] = !hub.expandedRules[el.dataset.id]; render(); return true; }
+    if (a === 'rule-ack') {
+      const id = el.dataset.id;
+      el.disabled = true;
+      if (!S.isOnline()) {
+        const r = hub.rules.find(function (x) { return x.id === id; });
+        if (r && !r.acked_by_me) { r.acked_by_me = true; r.ack_count = (Number(r.ack_count) || 0) + 1; }
+        render(); toast('已记录你的阅读确认', 'success'); return true;
+      }
+      S.request('/api/rules/' + encodeURIComponent(id) + '/ack', { method: 'POST', body: {} }).then(function (out) {
+        const idx = hub.rules.findIndex(function (x) { return x.id === id; });
+        if (idx >= 0 && out.rule) hub.rules[idx] = out.rule;
+        render(); toast('已确认阅读知晓', 'success');
+      }).catch(function (err) { el.disabled = false; toast('确认失败：' + err.message, 'error'); });
+      return true;
+    }
+    if (a === 'rule-del') {
+      const r = hub.rules.find(function (x) { return x.id === el.dataset.id; });
+      if (!r) return true;
+      confirmDialog({ title: '删除规章制度「' + r.title.slice(0, 28) + '」？', body: '删除后成员将无法查阅该制度，已有的阅读确认记录也会一并移除。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline() ? S.request('/api/rules/' + encodeURIComponent(r.id), { method: 'DELETE' }).then(function () { return loadRules(true); }) : Promise.resolve(hub.rules = hub.rules.filter(function (x) { return x.id !== r.id; }));
+        p.then(function () { render(); toast('制度已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 模块 B：公共知识库 (#/knowledge · 投稿审核制) ---------- */
+  const KNOWLEDGE_CATEGORIES = ['AI 与工具', '生信与编程', '湿实验技巧', '论文与绘图'];
+  const KNOWLEDGE_TABS = ['全部已发布', 'AI 与工具', '生信与编程', '湿实验技巧', '论文与绘图', '我的投稿'];
+
+  function knowledgeStatusBadge(st) {
+    if (st === 'approved') return '<span class="badge b-green">已公开发布</span>';
+    if (st === 'rejected') return '<span class="badge b-red">退回需修改</span>';
+    return '<span class="badge b-amber">待审核</span>';
+  }
+
+  function viewKnowledge() {
+    const me = AuthAdapter.current() || {};
+    const canManage = canManageLab() || hub.knowledgeCanManage;
+    const all = hub.knowledge.slice().sort(function (a, b) {
+      return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''));
+    });
+    const pendingList = all.filter(function (p) { return p.status === 'pending'; });
+    const approvedList = all.filter(function (p) { return p.status === 'approved'; });
+    const mineList = all.filter(function (p) { return p.author_id === me.id; });
+    const q = state.knowledgeQuery.trim().toLowerCase();
+
+    let base = approvedList;
+    if (state.knowledgeTab === '我的投稿') base = mineList;
+    else if (KNOWLEDGE_CATEGORIES.indexOf(state.knowledgeTab) >= 0) {
+      base = approvedList.filter(function (p) { return p.category === state.knowledgeTab; });
+    }
+    const list = base.filter(function (p) {
+      if (!q) return true;
+      const hay = [p.title, p.category, p.summary, p.content, p.author_name, arr(p.tags).join(' ')].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+
+    let html = sectionHead(
+      '公共知识库',
+      canManage ? '汇集全组科研工具经验、生信脚本、实验避坑指南与论文绘图技巧；成员投稿由 PI / 管理员审核通过后公开。'
+                : '分享与查阅课题组沉淀的科研经验与实用技巧（成员投稿提交后需经 PI / 管理员审核通过才会公开发布）。',
+      '<button type="button" class="btn btn-primary btn-sm" data-action="kn-new">' + icon('plus', 14) + '投稿知识文章</button>'
+    );
+
+    if (canManage && pendingList.length) {
+      html += '<div class="card kn-review-queue block">' +
+        '<div class="kn-rq-head"><div class="kn-rq-title"><span class="kn-rq-dot"></span><h3>待审核投稿 (' + pendingList.length + ')</h3></div><span class="small muted">审核通过后将对全组成员公开展示</span></div>' +
+        '<div class="kn-rq-list">' + pendingList.map(function (p) {
+          return '<div class="kn-rq-row">' +
+            '<div class="kn-rq-main">' +
+              '<div class="badge-row"><span class="badge b-amber">待审核</span><span class="badge b-gray">' + esc(p.category || 'AI 与工具') + '</span><span class="small muted">投稿人：' + esc(p.author_name || '成员') + ' · ' + fmtTime(p.updated_at || p.created_at) + '</span></div>' +
+              '<div class="kn-rq-item-title">' + esc(p.title) + '</div>' +
+              (p.summary ? '<div class="kn-rq-summary">' + esc(p.summary) + '</div>' : '') +
+            '</div>' +
+            '<div class="kn-rq-actions">' +
+              '<button type="button" class="btn btn-sm" data-action="kn-read" data-id="' + esc(p.id) + '">' + icon('eye', 14) + '查看全文</button>' +
+              '<button type="button" class="btn btn-sm btn-sage" data-action="kn-approve" data-id="' + esc(p.id) + '">' + icon('ok', 14) + '审核通过</button>' +
+              '<button type="button" class="btn btn-sm btn-danger" data-action="kn-reject-open" data-id="' + esc(p.id) + '">退回修改</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div></div>';
+    }
+
+    html += '<div class="toolbar">' +
+      chips('kn-tab', KNOWLEDGE_TABS.map(function (tab) {
+        let cnt = approvedList.length;
+        if (tab === '我的投稿') cnt = mineList.length;
+        else if (tab !== '全部已发布') cnt = approvedList.filter(function (p) { return p.category === tab; }).length;
+        return { label: tab, count: cnt };
+      }), state.knowledgeTab) +
+      '<div class="search-box push">' + icon('search', 15) + '<input type="search" id="kn-search" data-state="knowledgeQuery" placeholder="搜索文章标题、标签、摘要或作者" value="' + esc(state.knowledgeQuery) + '"></div>' +
+    '</div>';
+
+    if (!hub.knowledgeLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载公共知识库…</div></div>';
+    if (!list.length) {
+      return html + '<div class="card">' + empty(
+        state.knowledgeTab === '我的投稿' ? '你还没有提交过知识库投稿，分享你的科研技巧或工具心得吧' : (approvedList.length ? '当前分类或搜索条件下暂无文章' : '公共知识库暂无已发布文章，欢迎撰写第一篇经验分享'),
+        'library',
+        '<button type="button" class="btn btn-primary btn-sm" data-action="kn-new">' + icon('plus', 14) + '投稿知识文章</button>'
+      ) + '</div>';
+    }
+
+    html += '<div class="grid g2 kn-grid">' + list.map(function (p) {
+      const showStatus = state.knowledgeTab === '我的投稿' || p.status !== 'approved';
+      const summary = p.summary || String(p.content || '').replace(/\s+/g, ' ').slice(0, 130);
+      return '<article class="card kn-card" data-row-id="' + esc(p.id) + '">' +
+        '<div class="kn-card-body" data-action="kn-read" data-id="' + esc(p.id) + '" role="button" tabindex="0">' +
+          '<div class="badge-row">' +
+            '<span class="badge b-pku">' + esc(p.category || 'AI 与工具') + '</span>' +
+            (showStatus ? knowledgeStatusBadge(p.status) : '') +
+            arr(p.tags).slice(0, 4).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') +
+          '</div>' +
+          '<h3 class="kn-title">' + esc(p.title) + '</h3>' +
+          '<p class="kn-summary">' + esc(summary) + '</p>' +
+        '</div>' +
+        (p.status === 'rejected' && p.review_note ? '<div class="kn-feedback-box"><strong>审核退回意见：</strong>' + esc(p.review_note) + '</div>' : '') +
+        '<div class="kn-foot">' +
+          '<div class="kn-author">' + avatar(S.member(p.author_id) || { name: p.author_name || '成', color: '#7A7265' }, 24) +
+            '<span>' + esc(p.author_name || '课题组成员') + '</span><span class="muted">· ' + fmt(p.updated_at || p.created_at) + '</span></div>' +
+          '<div class="kn-stats">' +
+            (p.status === 'approved' ? '<button type="button" class="kn-stat-btn' + (p.liked_by_me ? ' active' : '') + '" data-action="kn-like" data-id="' + esc(p.id) + '">👍 <span>' + (Number(p.like_count) || 0) + '</span></button>' : '') +
+            '<button type="button" class="kn-stat-btn" data-action="kn-read" data-id="' + esc(p.id) + '">' + icon('chat', 13) + '<span>' + (Number(p.comment_count != null ? p.comment_count : arr(p.comments).length) || 0) + '</span></button>' +
+            (p.can_edit ? '<button type="button" class="btn btn-sm btn-ghost" data-action="kn-edit" data-id="' + esc(p.id) + '">' + (p.status === 'rejected' ? '修改重投' : '编辑') + '</button>' : '') +
+            (p.can_delete ? iconBtn('trash', '删除文章', 'data-action="kn-del" data-id="' + esc(p.id) + '"', 'danger') : '') +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function openKnowledgeFormModal(postId) {
+    const existing = postId ? hub.knowledge.find(function (x) { return x.id === postId; }) : null;
+    const canManage = canManageLab() || hub.knowledgeCanManage;
+    const item = existing || { title: '', category: 'AI 与工具', tags: [], summary: '', content: '', links: [] };
+    const linksText = arr(item.links).map(function (l) { return (l.label ? l.label + ' | ' : '') + (l.url || ''); }).filter(Boolean).join('\n');
+    showModal(
+      '<form id="kn-modal-form" class="modal-form" data-id="' + esc(postId || '') + '">' +
+        '<div class="modal-head"><h3>' + icon('library', 18) + ' ' + (existing ? '编辑知识库文章' : '投稿知识文章') + '</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          (!canManage ? '<div class="kn-mod-banner">' + icon('shield', 16) + '<span>提交后需经 PI / 管理员审核通过才会公开发布；你可随时在「我的投稿」查看审核进度。</span></div>' : '<div class="kn-mod-banner is-manager">' + icon('ok', 16) + '<span>当前为管理员 / PI 身份，提交后将直接公开发布至课题组公共知识库。</span></div>') +
+          (existing && existing.status === 'rejected' && existing.review_note ? '<div class="kn-feedback-box block"><strong>上次退回修改意见：</strong>' + esc(existing.review_note) + '（保存修改后将自动重新提交审核）</div>' : '') +
+          '<div class="form-grid">' +
+            '<label class="field full"><span>文章标题<i class="req">*</i></span><input type="text" name="title" maxlength="200" required placeholder="例如：单细胞空间转录组 Seurat v5 质控与去批次实战指南" value="' + esc(item.title) + '"></label>' +
+            '<label class="field"><span>所属专栏</span><select name="category">' + KNOWLEDGE_CATEGORIES.map(function (c) {
+              return '<option value="' + esc(c) + '" ' + (item.category === c ? 'selected' : '') + '>' + esc(c) + '</option>';
+            }).join('') + '</select></label>' +
+            '<label class="field"><span>关键词标签（逗号分隔）</span><input type="text" name="tags" placeholder="例如：Seurat, 空间组学, 绘图配色" value="' + esc(arr(item.tags).join('，')) + '"></label>' +
+            '<label class="field full"><span>核心摘要（选填，列表卡片展示）</span><input type="text" name="summary" maxlength="300" placeholder="一句话概括文章解决的核心问题或适用场景" value="' + esc(item.summary || '') + '"></label>' +
+            '<label class="field full"><span>正文内容<i class="req">*</i></span><textarea name="content" rows="11" required placeholder="支持分段记录操作步骤、命令行参数、注意事项与排错心得…">' + esc(item.content) + '</textarea></label>' +
+            '<label class="field full"><span>参考链接 / 代码仓库（选填，每行一条，格式：名称 | https://...）</span><textarea name="links" rows="3" placeholder="官方文档 | https://satijalab.org/seurat/\nGitHub 示例脚本 | https://github.com/...">' + esc(linksText) + '</textarea></label>' +
+          '</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">' + (existing ? (existing.status === 'rejected' ? '保存并重新提交审核' : '保存修改') : (canManage ? '直接发布' : '提交审核')) + '</button></div>' +
+      '</form>',
+      { cls: 'modal-lg' }
+    );
+    const form = document.getElementById('kn-modal-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const links = form.elements.links.value.split(/\r\n?|\n/).map(function (line) {
+        const s = line.trim();
+        if (!s) return null;
+        const parts = s.split('|');
+        const rawUrl = parts.length > 1 ? parts.slice(1).join('|').trim() : parts[0].trim();
+        const url = safeUrl(rawUrl);
+        if (!url) return null;
+        const label = parts.length > 1 ? parts[0].trim() : url;
+        return { label: label.slice(0, 80), url: url };
+      }).filter(Boolean);
+      const payload = {
+        title: form.elements.title.value.trim(),
+        category: form.elements.category.value,
+        tags: form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean).slice(0, 8),
+        summary: form.elements.summary.value.trim(),
+        content: form.elements.content.value.trim(),
+        links: links
+      };
+      if (!payload.title || !payload.content) { toast('请填写文章标题与正文内容', 'error'); return; }
+      const btn = form.querySelector('[type="submit"]');
+      btn.disabled = true; btn.textContent = '提交中…';
+      try {
+        if (S.isOnline()) {
+          const out = postId
+            ? await S.request('/api/knowledge/' + encodeURIComponent(postId), { method: 'PATCH', body: payload })
+            : await S.request('/api/knowledge', { method: 'POST', body: payload });
+          await loadKnowledge(true);
+          if (out.post && out.post.status === 'pending' && !canManage) state.knowledgeTab = '我的投稿';
+        } else {
+          const me = AuthAdapter.current() || {};
+          if (existing) Object.assign(existing, payload, { status: canManage ? 'approved' : 'pending', updated_at: new Date().toISOString() });
+          else hub.knowledge.unshift(Object.assign({ id: 'kn_' + Date.now(), status: canManage ? 'approved' : 'pending', author_id: me.id, author_name: me.name || '成员', like_count: 0, liked_by_me: false, comment_count: 0, comments: [], can_edit: true, can_delete: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, payload));
+        }
+        closeModal(); render();
+        toast(canManage ? '文章已公开发布至知识库' : '投稿已提交，等待 PI / 管理员审核', 'success');
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '重新提交';
+        toast('提交失败：' + (err.message || '请重试'), 'error');
+      }
+    });
+  }
+
+  function openKnowledgeRejectModal(postId) {
+    const post = hub.knowledge.find(function (x) { return x.id === postId; });
+    if (!post) return;
+    showModal(
+      '<form id="kn-reject-form" class="modal-form" data-id="' + esc(post.id) + '">' +
+        '<div class="modal-head"><h3>退回修改 · 填写审核反馈</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          '<p class="small muted form-lead">正在退回「<strong>' + esc(post.title) + '</strong>」（投稿人：' + esc(post.author_name || '成员') + '）。作者修改后可重新提交审核。</p>' +
+          '<label class="field full"><span>修改建议与反馈<i class="req">*</i></span><textarea name="review_note" rows="4" required placeholder="请指出需要补充的步骤、参数说明或校验细节…">' + esc(post.review_note || '') + '</textarea></label>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-danger-solid">确认退回修改</button></div>' +
+      '</form>'
+    );
+    const form = document.getElementById('kn-reject-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const note = form.elements.review_note.value.trim();
+      if (!note) { toast('请填写退回修改意见', 'error'); return; }
+      const btn = form.querySelector('[type="submit"]');
+      btn.disabled = true;
+      try {
+        if (S.isOnline()) {
+          await S.request('/api/knowledge/' + encodeURIComponent(post.id) + '/reject', { method: 'POST', body: { review_note: note } });
+          await loadKnowledge(true);
+        } else {
+          post.status = 'rejected'; post.review_note = note;
+        }
+        closeModal(); render(); toast('已退回投稿并通知作者修改', 'success');
+      } catch (err) {
+        btn.disabled = false; toast('操作失败：' + err.message, 'error');
+      }
+    });
+  }
+
+  function openKnowledgeReaderModal(postId) {
+    const post = hub.knowledge.find(function (x) { return x.id === postId; });
+    if (!post) return;
+    const canManage = canManageLab() || hub.knowledgeCanManage;
+    const validLinks = arr(post.links).map(function (l) {
+      const u = safeUrl(l && l.url);
+      return u ? { label: (l && l.label) || u, url: u } : null;
+    }).filter(Boolean);
+    const comments = arr(post.comments);
+    showModal(
+      '<div class="modal-head"><div class="badge-row"><span class="badge b-pku">' + esc(post.category || 'AI 与工具') + '</span>' + knowledgeStatusBadge(post.status) + '</div>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+      '<div class="modal-body kn-reader-body">' +
+        '<h2 class="kn-reader-title">' + esc(post.title) + '</h2>' +
+        '<div class="kn-reader-meta">' +
+          avatar(S.member(post.author_id) || { name: post.author_name || '成', color: '#7A7265' }, 28) +
+          '<div><strong>' + esc(post.author_name || '课题组成员') + '</strong><div class="small muted">发布于 ' + fmtTime(post.updated_at || post.created_at) + '</div></div>' +
+          '<span class="grow"></span>' +
+          (post.can_edit ? '<button type="button" class="btn btn-sm" data-action="kn-edit" data-id="' + esc(post.id) + '">' + icon('edit', 13) + '编辑</button>' : '') +
+        '</div>' +
+        (arr(post.tags).length ? '<div class="tag-row kn-reader-tags">' + arr(post.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
+        (post.summary ? '<div class="kn-reader-lead">' + esc(post.summary) + '</div>' : '') +
+        '<div class="kn-reader-content">' + esc(post.content || '') + '</div>' +
+        (validLinks.length ? '<div class="kn-reader-links"><h4>参考链接与相关资源</h4><div class="kn-link-chips">' + validLinks.map(function (l) {
+          return '<a class="kn-ext-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + icon('link', 13) + '<span>' + esc(l.label) + '</span></a>';
+        }).join('') + '</div></div>' : '') +
+        (canManage && post.status === 'pending' ? '<div class="kn-reader-modbar">' +
+          '<span>该投稿正在等待审核：</span>' +
+          '<div class="flex"><button type="button" class="btn btn-sm btn-sage" data-action="kn-approve" data-id="' + esc(post.id) + '">' + icon('ok', 14) + '审核通过并公开</button>' +
+          '<button type="button" class="btn btn-sm btn-danger" data-action="kn-reject-open" data-id="' + esc(post.id) + '">退回修改</button></div></div>' : '') +
+        (post.status === 'approved' ? (
+          '<div class="kn-reader-helpful">' +
+            '<button type="button" class="btn ' + (post.liked_by_me ? 'btn-pku' : '') + '" data-action="kn-like" data-id="' + esc(post.id) + '">👍 有帮助 (' + (Number(post.like_count) || 0) + ')</button>' +
+            '<span class="small muted">觉得这篇经验有参考价值？点个赞鼓励作者持续沉淀</span>' +
+          '</div>' +
+          '<div class="kn-reader-comments">' +
+            '<h4>交流与补充 (' + comments.length + ')</h4>' +
+            (comments.length ? '<div class="wc-comment-list">' + comments.map(function (c) {
+              return '<div class="wc-comment-item"><div class="wc-comment-top"><strong>' + esc(c.author_name || '成员') + '</strong><span>· ' + fmtTime(c.created_at) + '</span></div><div class="wc-comment-text">' + esc(c.content) + '</div></div>';
+            }).join('') + '</div>' : '<div class="small muted">暂无评论，欢迎补充你的实践体会或提问。</div>') +
+            '<form id="kn-comment-form" class="kn-comment-form" data-id="' + esc(post.id) + '">' +
+              '<input type="text" name="content" maxlength="1000" required placeholder="补充经验细节、适用条件或提问…">' +
+              '<button type="submit" class="btn btn-primary btn-sm">发表评论</button>' +
+            '</form>' +
+          '</div>'
+        ) : '') +
+      '</div>',
+      { cls: 'modal-lg', focusSelector: '[data-action="close-modal"]' }
+    );
+    const cForm = document.getElementById('kn-comment-form');
+    if (cForm) {
+      cForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const content = cForm.elements.content.value.trim();
+        if (!content) return;
+        const btn = cForm.querySelector('[type="submit"]');
+        btn.disabled = true;
+        try {
+          if (S.isOnline()) {
+            const out = await S.request('/api/knowledge/' + encodeURIComponent(post.id) + '/comment', { method: 'POST', body: { content: content } });
+            const idx = hub.knowledge.findIndex(function (x) { return x.id === post.id; });
+            if (idx >= 0 && out.post) hub.knowledge[idx] = out.post;
+          } else {
+            post.comments = arr(post.comments).concat({ id: 'kcm_' + Date.now(), author_name: (AuthAdapter.current() || {}).name || '成员', content: content, created_at: new Date().toISOString() });
+            post.comment_count = post.comments.length;
+          }
+          render();
+          openKnowledgeReaderModal(post.id);
+          toast('评论已发布', 'success');
+        } catch (err) {
+          btn.disabled = false; toast('评论失败：' + err.message, 'error');
+        }
+      });
+    }
+  }
+
+  function knowledgeClick(a, el) {
+    if (a === 'kn-tab') { state.knowledgeTab = el.dataset.value; render(); return true; }
+    if (a === 'kn-new') { openKnowledgeFormModal(null); return true; }
+    if (a === 'kn-edit') { closeModal(); openKnowledgeFormModal(el.dataset.id); return true; }
+    if (a === 'kn-read') { openKnowledgeReaderModal(el.dataset.id); return true; }
+    if (a === 'kn-reject-open') { closeModal(); openKnowledgeRejectModal(el.dataset.id); return true; }
+    if (a === 'kn-approve') {
+      const id = el.dataset.id;
+      el.disabled = true;
+      const p = S.isOnline()
+        ? S.request('/api/knowledge/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: {} }).then(function () { return loadKnowledge(true); })
+        : Promise.resolve((function () { const x = hub.knowledge.find(function (k) { return k.id === id; }); if (x) x.status = 'approved'; })());
+      p.then(function () { if (modalOpen()) closeModal(); render(); toast('已审核通过并公开发布', 'success'); })
+        .catch(function (err) { el.disabled = false; toast('审核失败：' + err.message, 'error'); });
+      return true;
+    }
+    if (a === 'kn-like') {
+      const id = el.dataset.id;
+      const reopenReader = Boolean(document.querySelector('#modal-root .kn-reader-body'));
+      if (!S.isOnline()) {
+        const x = hub.knowledge.find(function (k) { return k.id === id; });
+        if (x) { x.liked_by_me = !x.liked_by_me; x.like_count = Math.max(0, (Number(x.like_count) || 0) + (x.liked_by_me ? 1 : -1)); }
+        render(); if (reopenReader) openKnowledgeReaderModal(id); return true;
+      }
+      S.request('/api/knowledge/' + encodeURIComponent(id) + '/like', { method: 'POST', body: {} }).then(function (out) {
+        const idx = hub.knowledge.findIndex(function (k) { return k.id === id; });
+        if (idx >= 0 && out.post) hub.knowledge[idx] = out.post;
+        render(); if (reopenReader) openKnowledgeReaderModal(id);
+      }).catch(function (err) { toast('操作失败：' + err.message, 'error'); });
+      return true;
+    }
+    if (a === 'kn-del') {
+      const post = hub.knowledge.find(function (k) { return k.id === el.dataset.id; });
+      if (!post) return true;
+      confirmDialog({ title: '删除知识文章「' + post.title.slice(0, 26) + '」？', body: '删除后文章及评论将一并移除，不可恢复。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline()
+          ? S.request('/api/knowledge/' + encodeURIComponent(post.id), { method: 'DELETE' }).then(function () { return loadKnowledge(true); })
+          : Promise.resolve(hub.knowledge = hub.knowledge.filter(function (k) { return k.id !== post.id; }));
+        p.then(function () { render(); toast('文章已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 模块 C：组会 PPT 保存 (#/meetings) ---------- */
+  const MEETING_TYPES = ['常规组会', '课题进展', '文献精读', '特邀报告'];
+  const MEETING_MAX_BYTES = 95 * 1024 * 1024;
+
+  function slideBadgeInfo(fileName, mime) {
+    const lower = String(fileName || '').toLowerCase();
+    if (lower.endsWith('.pdf') || mime === 'application/pdf') return { ext: 'PDF', cls: 'ft-pdf', pdf: true };
+    if (lower.endsWith('.pptx')) return { ext: 'PPTX', cls: 'ft-pptx', pdf: false };
+    if (lower.endsWith('.ppt')) return { ext: 'PPT', cls: 'ft-pptx', pdf: false };
+    if (lower.endsWith('.key')) return { ext: 'KEY', cls: 'ft-key', pdf: false };
+    if (lower.endsWith('.odp')) return { ext: 'ODP', cls: 'ft-key', pdf: false };
+    if (lower.endsWith('.zip')) return { ext: 'ZIP', cls: 'ft-zip', pdf: false };
+    return { ext: 'SLIDE', cls: 'ft-zip', pdf: false };
+  }
+
+  function viewMeetings() {
+    const all = hub.meetings.slice().sort(function (a, b) {
+      return String(b.meeting_date || b.created_at || '').localeCompare(String(a.meeting_date || a.created_at || ''));
+    });
+    const q = state.meetingQuery.trim().toLowerCase();
+    const presenters = Array.from(new Set(all.map(function (m) { return m.presenter_name; }).filter(Boolean)));
+    const list = all.filter(function (m) {
+      const okType = state.meetingType === '全部' || m.session_type === state.meetingType;
+      const okPres = !state.meetingPresenter || m.presenter_name === state.meetingPresenter;
+      const okQ = !q || [m.title, m.presenter_name, m.session_type, m.summary, m.file_name, arr(m.tags).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+      return okType && okPres && okQ;
+    });
+
+    let html = sectionHead(
+      '组会 PPT 归档',
+      '集中保存课题组历次组会幻灯片、文献精读报告与进展 PDF（单文件最高支持 95 MB，PDF 支持在线阅读预览）。',
+      '<button type="button" class="btn btn-primary btn-sm" data-action="mt-upload-open">' + icon('upload', 14) + '上传组会 PPT</button>'
+    );
+
+    html += '<div class="toolbar">' +
+      chips('mt-type', ['全部'].concat(MEETING_TYPES).map(function (t) {
+        return { label: t, count: t === '全部' ? all.length : all.filter(function (m) { return m.session_type === t; }).length };
+      }), state.meetingType) +
+      '<select data-state="meetingPresenter" aria-label="按汇报人筛选"><option value="">全部汇报人</option>' + presenters.map(function (name) {
+        return '<option value="' + esc(name) + '" ' + (state.meetingPresenter === name ? 'selected' : '') + '>' + esc(name) + '</option>';
+      }).join('') + '</select>' +
+      '<div class="search-box push">' + icon('search', 15) + '<input type="search" id="mt-search" data-state="meetingQuery" placeholder="搜索报告标题、汇报人、标签或摘要" value="' + esc(state.meetingQuery) + '"></div>' +
+    '</div>';
+
+    if (!hub.meetingsLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载组会归档…</div></div>';
+    if (!list.length) {
+      return html + '<div class="card">' + empty(
+        all.length ? '没有找到匹配的组会报告' : '暂未上传组会 PPT，汇报结束后可将 PPTX / PDF / Keynote 归档于此便于组内回看',
+        'slides',
+        '<button type="button" class="btn btn-primary btn-sm" data-action="mt-upload-open">' + icon('upload', 14) + '上传第一份组会 PPT</button>'
+      ) + '</div>';
+    }
+
+    html += '<div class="grid g2 mt-grid">' + list.map(function (m) {
+      const ft = slideBadgeInfo(m.file_name, m.mime_type);
+      const presMember = S.member(m.presenter_id) || { name: m.presenter_name || '汇', color: '#7A7265' };
+      const fileUrl = m.file_url || ('/api/meetings/' + encodeURIComponent(m.id) + '/file');
+      return '<article class="card mt-card" data-row-id="' + esc(m.id) + '">' +
+        '<div class="mt-card-top">' +
+          '<div class="mt-file-badge ' + ft.cls + '"><span>' + ft.ext + '</span><small>' + formatFileSize(m.file_size) + '</small></div>' +
+          '<div class="ct-main">' +
+            '<div class="badge-row">' +
+              '<span class="badge b-gray">' + esc(m.session_type || '常规组会') + '</span>' +
+              '<span class="mt-date">' + esc(m.meeting_date || (m.created_at || '').slice(0, 10)) + '</span>' +
+            '</div>' +
+            '<h3 class="mt-title">' + esc(m.title) + '</h3>' +
+            '<div class="mt-presenter">' + avatar(presMember, 22) + '<span>汇报人：<strong>' + esc(m.presenter_name || presMember.name) + '</strong></span></div>' +
+          '</div>' +
+          (m.can_edit ? '<span class="row-actions">' +
+            iconBtn('edit', '编辑信息', 'data-action="mt-edit" data-id="' + esc(m.id) + '"') +
+            iconBtn('trash', '删除归档', 'data-action="mt-del" data-id="' + esc(m.id) + '"', 'danger') +
+          '</span>' : '') +
+        '</div>' +
+        (arr(m.tags).length ? '<div class="tag-row">' + arr(m.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
+        (m.summary ? '<div class="mt-summary">' + esc(m.summary) + '</div>' : '') +
+        '<div class="mt-foot">' +
+          '<span class="small muted mt-fname" title="' + esc(m.file_name || '') + '">' + esc(m.file_name || '汇报附件') + ' · 下载 ' + (Number(m.download_count) || 0) + ' 次</span>' +
+          '<div class="mt-actions">' +
+            (ft.pdf && S.isOnline() ? '<button type="button" class="btn btn-sm" data-action="mt-preview-pdf" data-id="' + esc(m.id) + '">' + icon('eye', 14) + '在线预览</button>' : '') +
+            (S.isOnline()
+              ? '<a class="btn btn-sm btn-primary" href="' + esc(fileUrl) + '" download="' + esc(m.file_name || 'slides') + '" data-action="mt-download-track" data-id="' + esc(m.id) + '">' + icon('download', 14) + '下载文件</a>'
+              : '<span class="small muted">演示条目</span>') +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function openMeetingUploadModal() {
+    const me = AuthAdapter.current() || {};
+    const members = S.list('members').filter(function (m) { return m.status !== 'disabled'; });
+    showModal(
+      '<form id="mt-upload-form" class="modal-form">' +
+        '<div class="modal-head"><h3>' + icon('slides', 18) + ' 上传组会 PPT / 报告归档</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body">' +
+          '<div class="mt-dropzone" id="mt-drop" tabindex="0" role="button" aria-label="拖拽或点击选择组会文件">' +
+            '<span class="enb-drop-icon">' + icon('upload', 22) + '</span>' +
+            '<div class="enb-drop-title" id="mt-drop-label">拖拽 PPT / PDF 文件到此处，或 <span class="enb-browse">点击选择文件</span></div>' +
+            '<div class="enb-drop-sub">支持 <code>.pptx</code> · <code>.ppt</code> · <code>.pdf</code> · <code>.key</code> · <code>.odp</code> · <code>.zip</code>，单个文件最大 <strong>95 MB</strong></div>' +
+            '<input type="file" id="mt-file-input" class="visually-hidden" accept=".pptx,.ppt,.pdf,.key,.odp,.zip">' +
+          '</div>' +
+          '<div class="mt-progress-box" id="mt-progress-box" hidden>' +
+            '<div class="spread small"><span id="mt-progress-text">正在上传…</span><strong id="mt-progress-pct">0%</strong></div>' +
+            '<div class="progress-track"><div class="progress-fill" id="mt-progress-bar" style="width:0%"></div></div>' +
+          '</div>' +
+          '<div class="form-grid block-top">' +
+            '<label class="field full"><span>报告标题<i class="req">*</i></span><input type="text" name="title" id="mt-title-inp" maxlength="200" required placeholder="选择文件后将自动带入文件名，可修改"></label>' +
+            '<label class="field"><span>组会日期<i class="req">*</i></span><input type="date" name="meeting_date" required value="' + today() + '"></label>' +
+            '<label class="field"><span>组会类型</span><select name="session_type">' + MEETING_TYPES.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+            '<label class="field"><span>汇报人</span><select name="presenter_id">' + members.map(function (m) {
+              return '<option value="' + esc(m.id) + '" ' + (m.id === me.id ? 'selected' : '') + '>' + esc(m.name) + '</option>';
+            }).join('') + '</select></label>' +
+            '<label class="field"><span>关键词标签（逗号分隔）</span><input type="text" name="tags" placeholder="例如：空间转录组, 阶段汇报"></label>' +
+            '<label class="field full"><span>内容纪要 / 关键结论（选填）</span><textarea name="summary" rows="3" placeholder="简要记录本次汇报的核心结论、讨论问题或后续跟进计划…"></textarea></label>' +
+          '</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary" id="mt-submit-btn">上传并归档</button></div>' +
+      '</form>',
+      { cls: 'modal-lg' }
+    );
+    const drop = document.getElementById('mt-drop'), fileInp = document.getElementById('mt-file-input');
+    const dropLabel = document.getElementById('mt-drop-label'), titleInp = document.getElementById('mt-title-inp');
+    const progBox = document.getElementById('mt-progress-box'), progBar = document.getElementById('mt-progress-bar');
+    const progText = document.getElementById('mt-progress-text'), progPct = document.getElementById('mt-progress-pct');
+    const form = document.getElementById('mt-upload-form'), submitBtn = document.getElementById('mt-submit-btn');
+    let chosenFile = null, uploading = false;
+
+    function pickFile(f) {
+      if (!f) return;
+      if (!/\.(pptx|ppt|pdf|key|odp|zip)$/i.test(f.name)) {
+        toast('仅支持 .pptx / .ppt / .pdf / .key / .odp / .zip 格式文件', 'error'); return;
+      }
+      if (f.size > MEETING_MAX_BYTES) {
+        toast('文件大小超过 95 MB 上限，请压缩后再上传', 'error'); return;
+      }
+      chosenFile = f;
+      drop.classList.add('has-file');
+      dropLabel.innerHTML = '已选择：<strong>' + esc(f.name) + '</strong>（' + formatFileSize(f.size) + '）';
+      if (!titleInp.value.trim()) titleInp.value = f.name.replace(/\.(pptx|ppt|pdf|key|odp|zip)$/i, '');
+    }
+    drop.addEventListener('click', function () { if (!uploading) fileInp.click(); });
+    drop.addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === ' ') && !uploading) { e.preventDefault(); fileInp.click(); } });
+    drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('is-dragover'); });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('is-dragover'); });
+    drop.addEventListener('drop', function (e) {
+      e.preventDefault(); drop.classList.remove('is-dragover');
+      if (!uploading && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]);
+    });
+    fileInp.addEventListener('change', function () { const f = fileInp.files && fileInp.files[0]; fileInp.value = ''; if (f) pickFile(f); });
+
+    function uploadRawWithProgress(file) {
+      return new Promise(function (resolve, reject) {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/meetings/upload', true);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+        xhr.upload.onprogress = function (ev) {
+          if (!ev.lengthComputable) return;
+          const pct = Math.min(100, Math.round(ev.loaded / ev.total * 100));
+          progBar.style.width = pct + '%';
+          progPct.textContent = pct + '%';
+          progText.textContent = '正在上传文件（' + formatFileSize(ev.loaded) + ' / ' + formatFileSize(ev.total) + '）…';
+        };
+        xhr.onload = function () {
+          let out = {};
+          try { out = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+          if (xhr.status >= 200 && xhr.status < 300 && out.file) resolve(out.file);
+          else reject(new Error(out.message || ('上传失败（HTTP ' + xhr.status + '）')));
+        };
+        xhr.onerror = function () { reject(new Error('网络中断，文件上传失败')); };
+        xhr.send(file);
+      });
+    }
+
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (uploading) return;
+      if (!chosenFile) { toast('请先选择需要上传的 PPT 或 PDF 文件', 'error'); return; }
+      const title = form.elements.title.value.trim();
+      if (!title) { toast('请填写报告标题', 'error'); titleInp.focus(); return; }
+      const presId = form.elements.presenter_id.value;
+      const presObj = S.member(presId) || me;
+      uploading = true;
+      submitBtn.disabled = true; submitBtn.textContent = '上传中…';
+      progBox.hidden = false; progBar.style.width = '2%'; progPct.textContent = '0%';
+      try {
+        if (S.isOnline()) {
+          const uploadedFile = await uploadRawWithProgress(chosenFile);
+          progText.textContent = '正在保存归档记录…'; progBar.style.width = '100%'; progPct.textContent = '100%';
+          await S.request('/api/meetings', {
+            method: 'POST',
+            body: {
+              title: title,
+              meeting_date: form.elements.meeting_date.value || today(),
+              session_type: form.elements.session_type.value,
+              presenter_id: presId,
+              presenter_name: presObj && presObj.name || '',
+              tags: form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean).slice(0, 10),
+              summary: form.elements.summary.value.trim(),
+              stored_name: uploadedFile.stored_name,
+              file_name: uploadedFile.file_name,
+              file_size: uploadedFile.file_size,
+              mime_type: uploadedFile.mime_type
+            }
+          });
+          await loadMeetings(true);
+        } else {
+          hub.meetings.unshift({
+            id: 'mtg_' + Date.now(), title: title, meeting_date: form.elements.meeting_date.value || today(),
+            session_type: form.elements.session_type.value, presenter_id: presId, presenter_name: presObj && presObj.name || '成员',
+            tags: form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean),
+            summary: form.elements.summary.value.trim(), file_name: chosenFile.name, file_size: chosenFile.size,
+            mime_type: chosenFile.type, download_count: 0, can_edit: true, created_at: new Date().toISOString()
+          });
+        }
+        closeModal(); render();
+        toast('组会报告已成功上传归档', 'success');
+      } catch (err) {
+        uploading = false;
+        submitBtn.disabled = false; submitBtn.textContent = '重试上传';
+        toast('上传失败：' + (err.message || '请稍后重试'), 'error');
+      }
+    });
+  }
+
+  function openMeetingEditModal(meetingId) {
+    const m = hub.meetings.find(function (x) { return x.id === meetingId; });
+    if (!m) return;
+    const members = S.list('members').filter(function (u) { return u.status !== 'disabled' || u.id === m.presenter_id; });
+    showModal(
+      '<form id="mt-edit-form" class="modal-form">' +
+        '<div class="modal-head"><h3>编辑组会报告信息</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body"><div class="form-grid">' +
+          '<label class="field full"><span>报告标题<i class="req">*</i></span><input type="text" name="title" maxlength="200" required value="' + esc(m.title) + '"></label>' +
+          '<label class="field"><span>组会日期</span><input type="date" name="meeting_date" value="' + esc(m.meeting_date || today()) + '"></label>' +
+          '<label class="field"><span>组会类型</span><select name="session_type">' + MEETING_TYPES.map(function (t) { return '<option value="' + esc(t) + '" ' + (m.session_type === t ? 'selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field"><span>汇报人</span><select name="presenter_id">' + members.map(function (u) { return '<option value="' + esc(u.id) + '" ' + (u.id === m.presenter_id ? 'selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field"><span>关键词标签</span><input type="text" name="tags" value="' + esc(arr(m.tags).join('，')) + '"></label>' +
+          '<label class="field full"><span>内容纪要</span><textarea name="summary" rows="4">' + esc(m.summary || '') + '</textarea></label>' +
+        '</div></div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">保存修改</button></div>' +
+      '</form>'
+    );
+    const form = document.getElementById('mt-edit-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const payload = {
+        title: form.elements.title.value.trim(),
+        meeting_date: form.elements.meeting_date.value,
+        session_type: form.elements.session_type.value,
+        presenter_id: form.elements.presenter_id.value,
+        tags: form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean).slice(0, 10),
+        summary: form.elements.summary.value.trim()
+      };
+      if (!payload.title) { toast('请填写标题', 'error'); return; }
+      const btn = form.querySelector('[type="submit"]'); btn.disabled = true;
+      try {
+        if (S.isOnline()) { await S.request('/api/meetings/' + encodeURIComponent(m.id), { method: 'PATCH', body: payload }); await loadMeetings(true); }
+        else Object.assign(m, payload);
+        closeModal(); render(); toast('组会归档信息已更新', 'success');
+      } catch (err) { btn.disabled = false; toast('保存失败：' + err.message, 'error'); }
+    });
+  }
+
+  function openMeetingPdfModal(meetingId) {
+    const m = hub.meetings.find(function (x) { return x.id === meetingId; });
+    if (!m) return;
+    const base = m.file_url || ('/api/meetings/' + encodeURIComponent(m.id) + '/file');
+    const inlineUrl = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'inline=1';
+    showModal(
+      '<div class="modal-head"><h3>' + icon('slides', 18) + ' ' + esc(m.title) + '</h3>' +
+        '<div class="flex"><a class="btn btn-sm" href="' + esc(base) + '" download="' + esc(m.file_name || 'slides.pdf') + '">' + icon('download', 14) + '下载 PDF</a>' +
+        iconBtn('close', '关闭', 'data-action="close-modal"') + '</div></div>' +
+      '<div class="modal-body pdf-preview-body"><iframe class="pdf-preview-frame" src="' + esc(inlineUrl) + '" title="' + esc(m.title) + '"></iframe></div>',
+      { cls: 'modal-xl', focusSelector: '[data-action="close-modal"]' }
+    );
+  }
+
+  function meetingsClick(a, el) {
+    if (a === 'mt-type') { state.meetingType = el.dataset.value; render(); return true; }
+    if (a === 'mt-upload-open') { openMeetingUploadModal(); return true; }
+    if (a === 'mt-edit') { openMeetingEditModal(el.dataset.id); return true; }
+    if (a === 'mt-preview-pdf') { openMeetingPdfModal(el.dataset.id); return true; }
+    if (a === 'mt-download-track') {
+      const m = hub.meetings.find(function (x) { return x.id === el.dataset.id; });
+      if (m) { m.download_count = (Number(m.download_count) || 0) + 1; setTimeout(function () { if (state.view === 'meetings') render(); }, 600); }
+      return true; // allow default <a> download navigation
+    }
+    if (a === 'mt-del') {
+      const m = hub.meetings.find(function (x) { return x.id === el.dataset.id; });
+      if (!m) return true;
+      confirmDialog({ title: '删除组会归档「' + m.title.slice(0, 26) + '」？', body: '服务器上的幻灯片文件将一并删除，此操作不可撤销。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline()
+          ? S.request('/api/meetings/' + encodeURIComponent(m.id), { method: 'DELETE' }).then(function () { return loadMeetings(true); })
+          : Promise.resolve(hub.meetings = hub.meetings.filter(function (x) { return x.id !== m.id; }));
+        p.then(function () { render(); toast('组会归档已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 模块 D：灵感墙 (#/ideas — Research Idea Wall & Open Discussion) ---------- */
+  const IDEA_DOMAINS = ['空间多组学', '微流控与硬件', 'AI 与算法', '临床转化', '实验方法', '跨界脑洞'];
+  const IDEA_STATUS_MAP = {
+    seed: { label: '萌芽中', cls: 'b-green' },
+    discussing: { label: '热议中', cls: 'b-amber' },
+    testing: { label: '待验证', cls: 'b-cyan' },
+    launched: { label: '已立项', cls: 'b-pku' }
+  };
+
+  function ideaStatusBadge(st) {
+    const info = IDEA_STATUS_MAP[st] || IDEA_STATUS_MAP.seed;
+    return '<span class="badge ' + info.cls + '">' + info.label + '</span>';
+  }
+
+  function viewIdeas() {
+    const all = hub.ideas.slice();
+    const q = state.ideaQuery.trim().toLowerCase();
+    const list = all.filter(function (i) {
+      const okDom = state.ideaDomain === '全部' || i.domain === state.ideaDomain;
+      const okSt = state.ideaStatus === '全部' || i.status === state.ideaStatus;
+      const okQ = !q || [i.title, i.content, i.domain, i.author_name, arr(i.tags).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0;
+      return okDom && okSt && okQ;
+    });
+    if (state.ideaSort === 'hot') list.sort(function (a, b) { return (Number(b.upvote_count) || 0) - (Number(a.upvote_count) || 0); });
+    else if (state.ideaSort === 'discussed') list.sort(function (a, b) { return (Number(b.comment_count || arr(b.comments).length) || 0) - (Number(a.comment_count || arr(a.comments).length) || 0); });
+    else list.sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+
+    let html = sectionHead(
+      '科研灵感墙',
+      '实名开放的学术头脑风暴看板：抛出大胆假设、跨学科脑洞或技术痛点，邀请全组成员点亮与公开研讨（不同于匿名吐槽墙）。',
+      '<button type="button" class="btn btn-primary btn-sm" data-action="idea-toggle-composer">' + icon('bulb', 14) + (hub.ideaComposerOpen ? '收起发布框' : '发布新灵感') + '</button>'
+    );
+
+    if (hub.ideaComposerOpen) {
+      html += '<form id="idea-compose-form" class="card idea-composer block">' +
+        '<div class="idea-comp-head"><div><h3>' + icon('bulb', 17) + ' 提出一个新灵感 / 研究构想</h3><p class="small muted">好问题比完美答案更珍贵，全组成员均可实名点亮并参与开放讨论。</p></div></div>' +
+        '<div class="idea-domain-pills" role="group" aria-label="研究方向">' + IDEA_DOMAINS.map(function (d) {
+          const active = hub.ideaComposeDomain === d;
+          return '<button type="button" class="wall-mood-pill' + (active ? ' active' : '') + '" data-action="idea-pick-domain" data-value="' + esc(d) + '">' + esc(d) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="form-grid">' +
+          '<label class="field full"><input type="text" name="title" id="idea-title-inp" maxlength="200" required placeholder="用一句话概括你的核心构想或科学问题（必填）"></label>' +
+          '<label class="field full"><textarea name="content" rows="3" maxlength="5000" required placeholder="展开描述灵感背景、初步验证思路、需要的合作支持或潜在难点…"></textarea></label>' +
+        '</div>' +
+        '<div class="idea-comp-foot">' +
+          '<input type="text" name="tags" class="idea-tags-inp" placeholder="可选标签（逗号分隔，如：单细胞, 微流控芯片, 大模型）">' +
+          '<button type="submit" class="btn btn-primary">' + icon('spark', 14) + '发布灵感</button>' +
+        '</div>' +
+      '</form>';
+    }
+
+    html += '<div class="toolbar">' +
+      chips('idea-domain-filter', ['全部'].concat(IDEA_DOMAINS).map(function (d) {
+        return { label: d, count: d === '全部' ? all.length : all.filter(function (i) { return i.domain === d; }).length };
+      }), state.ideaDomain) +
+    '</div>' +
+    '<div class="toolbar">' +
+      chips('idea-status-filter', [
+        { label: '全部', value: '全部' },
+        { label: '萌芽中', value: 'seed' },
+        { label: '热议中', value: 'discussing' },
+        { label: '待验证', value: 'testing' },
+        { label: '已立项', value: 'launched' }
+      ], state.ideaStatus) +
+      '<select data-state="ideaSort" aria-label="灵感排序">' +
+        [['latest', '最新发布'], ['hot', '最热（点亮最多）'], ['discussed', '讨论最多']].map(function (o) {
+          return '<option value="' + o[0] + '" ' + (state.ideaSort === o[0] ? 'selected' : '') + '>' + o[1] + '</option>';
+        }).join('') +
+      '</select>' +
+      '<div class="search-box push">' + icon('search', 15) + '<input type="search" id="idea-search" data-state="ideaQuery" placeholder="搜索灵感标题、正文或提出人" value="' + esc(state.ideaQuery) + '"></div>' +
+    '</div>';
+
+    if (!hub.ideasLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载灵感墙…</div></div>';
+    if (!list.length) {
+      return html + '<div class="card">' + empty(all.length ? '当前筛选条件下没有匹配的灵感' : '灵感墙还很安静，写下第一个跨界脑洞或实验新构想吧', 'bulb') + '</div>';
+    }
+
+    html += '<div class="grid g2 idea-grid">' + list.map(function (idea) {
+      const comments = arr(idea.comments);
+      const commentCount = Number(idea.comment_count != null ? idea.comment_count : comments.length) || 0;
+      const drawerOpen = Boolean(hub.openIdeaComments[idea.id]);
+      const authorMember = S.member(idea.author_id) || { name: idea.author_name || '研', color: '#2A7B5F' };
+      return '<article class="card idea-card" data-row-id="' + esc(idea.id) + '">' +
+        '<div class="card-top">' +
+          '<div class="ct-main">' +
+            '<div class="badge-row">' +
+              ideaStatusBadge(idea.status) +
+              '<span class="badge b-gray">' + esc(idea.domain || '空间多组学') + '</span>' +
+              arr(idea.tags).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') +
+            '</div>' +
+            '<h3 class="idea-title">' + esc(idea.title) + '</h3>' +
+          '</div>' +
+          (idea.can_manage ? '<div class="idea-manage-bar">' +
+            '<select class="mini idea-status-select" data-action="idea-status-change" data-id="' + esc(idea.id) + '" aria-label="更新灵感阶段">' +
+              Object.keys(IDEA_STATUS_MAP).map(function (k) {
+                return '<option value="' + k + '" ' + ((idea.status || 'seed') === k ? 'selected' : '') + '>' + IDEA_STATUS_MAP[k].label + '</option>';
+              }).join('') +
+            '</select>' +
+            iconBtn('edit', '编辑灵感', 'data-action="idea-edit" data-id="' + esc(idea.id) + '"') +
+            iconBtn('trash', '删除灵感', 'data-action="idea-del" data-id="' + esc(idea.id) + '"', 'danger') +
+          '</div>' : '') +
+        '</div>' +
+        '<div class="idea-body">' + esc(idea.content || '') + '</div>' +
+        '<div class="idea-foot">' +
+          '<div class="kn-author">' + avatar(authorMember, 24) + '<strong>' + esc(idea.author_name || authorMember.name) + '</strong><span class="muted">· ' + fmtTime(idea.created_at) + '</span></div>' +
+          '<div class="idea-actions">' +
+            '<button type="button" class="idea-light-btn' + (idea.upvoted_by_me ? ' active' : '') + '" data-action="idea-upvote" data-id="' + esc(idea.id) + '">💡 点亮 <span>(' + (Number(idea.upvote_count) || 0) + ')</span></button>' +
+            '<button type="button" class="wc-comment-toggle' + (drawerOpen ? ' open' : '') + '" data-action="idea-toggle-comments" data-id="' + esc(idea.id) + '">💬 讨论 (' + commentCount + ')</button>' +
+          '</div>' +
+        '</div>' +
+        (drawerOpen ? '<div class="wc-comments idea-comments">' +
+          (comments.length ? '<div class="wc-comment-list">' + comments.map(function (c) {
+            return '<div class="wc-comment-item">' +
+              '<div class="wc-comment-top"><strong>' + esc(c.author_name || '成员') + '</strong><span>· ' + fmtTime(c.created_at) + '</span>' +
+                (c.can_delete ? iconBtn('trash', '删除评论', 'data-action="idea-del-comment" data-id="' + esc(idea.id) + '" data-cid="' + esc(c.id) + '"', 'danger') : '') +
+              '</div>' +
+              '<div class="wc-comment-text">' + esc(c.content) + '</div>' +
+            '</div>';
+          }).join('') + '</div>' : '<div class="small muted">还没有人发言，来写下第一条建设性想法或合作建议吧。</div>') +
+          '<form class="wc-reply-row idea-comment-form" data-id="' + esc(idea.id) + '">' +
+            '<input type="text" name="content" class="wc-reply-input" maxlength="1000" required placeholder="实名参与研讨：补充文献线索、实验方案或合作意向…">' +
+            '<button type="submit" class="btn btn-primary btn-sm wc-reply-send">发送</button>' +
+          '</form>' +
+        '</div>' : '') +
+      '</article>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function openIdeaEditModal(ideaId) {
+    const idea = hub.ideas.find(function (x) { return x.id === ideaId; });
+    if (!idea) return;
+    showModal(
+      '<form id="idea-edit-form" class="modal-form">' +
+        '<div class="modal-head"><h3>编辑科研灵感</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body"><div class="form-grid">' +
+          '<label class="field full"><span>灵感标题<i class="req">*</i></span><input type="text" name="title" maxlength="200" required value="' + esc(idea.title) + '"></label>' +
+          '<label class="field"><span>研究方向</span><select name="domain">' + IDEA_DOMAINS.map(function (d) { return '<option value="' + esc(d) + '" ' + (idea.domain === d ? 'selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field"><span>当前阶段</span><select name="status">' + Object.keys(IDEA_STATUS_MAP).map(function (k) { return '<option value="' + k + '" ' + ((idea.status || 'seed') === k ? 'selected' : '') + '>' + IDEA_STATUS_MAP[k].label + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field full"><span>标签（逗号分隔）</span><input type="text" name="tags" value="' + esc(arr(idea.tags).join('，')) + '"></label>' +
+          '<label class="field full"><span>详细构想<i class="req">*</i></span><textarea name="content" rows="6" required>' + esc(idea.content) + '</textarea></label>' +
+        '</div></div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">保存修改</button></div>' +
+      '</form>'
+    );
+    const form = document.getElementById('idea-edit-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const payload = {
+        title: form.elements.title.value.trim(),
+        domain: form.elements.domain.value,
+        status: form.elements.status.value,
+        tags: form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean).slice(0, 10),
+        content: form.elements.content.value.trim()
+      };
+      if (!payload.title || !payload.content) { toast('请填写标题和详细构想', 'error'); return; }
+      const btn = form.querySelector('[type="submit"]'); btn.disabled = true;
+      try {
+        if (S.isOnline()) { await S.request('/api/ideas/' + encodeURIComponent(idea.id), { method: 'PATCH', body: payload }); await loadIdeas(true); }
+        else Object.assign(idea, payload);
+        closeModal(); render(); toast('灵感已更新', 'success');
+      } catch (err) { btn.disabled = false; toast('保存失败：' + err.message, 'error'); }
+    });
+  }
+
+  function ideasClick(a, el) {
+    if (a === 'idea-toggle-composer') {
+      hub.ideaComposerOpen = !hub.ideaComposerOpen; render();
+      if (hub.ideaComposerOpen) { const inp = document.getElementById('idea-title-inp'); if (inp) inp.focus(); }
+      return true;
+    }
+    if (a === 'idea-pick-domain') { hub.ideaComposeDomain = el.dataset.value; render(); return true; }
+    if (a === 'idea-domain-filter') { state.ideaDomain = el.dataset.value; render(); return true; }
+    if (a === 'idea-status-filter') { state.ideaStatus = el.dataset.value; render(); return true; }
+    if (a === 'idea-edit') { openIdeaEditModal(el.dataset.id); return true; }
+    if (a === 'idea-toggle-comments') { hub.openIdeaComments[el.dataset.id] = !hub.openIdeaComments[el.dataset.id]; render(); return true; }
+    if (a === 'idea-upvote') {
+      const id = el.dataset.id;
+      if (!S.isOnline()) {
+        const x = hub.ideas.find(function (i) { return i.id === id; });
+        if (x) { x.upvoted_by_me = !x.upvoted_by_me; x.upvote_count = Math.max(0, (Number(x.upvote_count) || 0) + (x.upvoted_by_me ? 1 : -1)); }
+        render(); return true;
+      }
+      S.request('/api/ideas/' + encodeURIComponent(id) + '/upvote', { method: 'POST', body: {} }).then(function (out) {
+        const idx = hub.ideas.findIndex(function (i) { return i.id === id; });
+        if (idx >= 0 && out.idea) hub.ideas[idx] = out.idea;
+        render();
+      }).catch(function (err) { toast('点亮失败：' + err.message, 'error'); });
+      return true;
+    }
+    if (a === 'idea-del-comment') {
+      const ideaId = el.dataset.id, cid = el.dataset.cid;
+      confirmDialog({ title: '删除这条讨论评论？', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline()
+          ? S.request('/api/ideas/' + encodeURIComponent(ideaId) + '/comments/' + encodeURIComponent(cid), { method: 'DELETE' }).then(function () { return loadIdeas(true); })
+          : Promise.resolve((function () { const x = hub.ideas.find(function (i) { return i.id === ideaId; }); if (x) x.comments = arr(x.comments).filter(function (c) { return c.id !== cid; }); })());
+        p.then(function () { render(); toast('评论已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    if (a === 'idea-del') {
+      const idea = hub.ideas.find(function (i) { return i.id === el.dataset.id; });
+      if (!idea) return true;
+      confirmDialog({ title: '删除灵感「' + idea.title.slice(0, 26) + '」？', body: '该灵感下的所有点亮与讨论记录也将一并删除。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline()
+          ? S.request('/api/ideas/' + encodeURIComponent(idea.id), { method: 'DELETE' }).then(function () { return loadIdeas(true); })
+          : Promise.resolve(hub.ideas = hub.ideas.filter(function (i) { return i.id !== idea.id; }));
+        p.then(function () { render(); toast('灵感已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 模块 E：吐槽墙 (#/wall · 支持编辑自有动态 PATCH /api/wall/:id) ---------- */
+  const WALL_MOODS = [
+    { id: 'rant', label: '实验破防', emoji: '🧪' },
+    { id: 'daily', label: '科研日常', emoji: '☕' },
+    { id: 'wish', label: '许愿发刊', emoji: '✨' },
+    { id: 'idea', label: '灵感碎片', emoji: '💡' },
+    { id: 'joy', label: '快乐分享', emoji: '🎉' }
+  ];
+  const WALL_REACTIONS = [
+    ['fire', '🔥', '共鸣'],
+    ['hug', '🫂', '抱抱'],
+    ['cry', '😭', '破防'],
+    ['coffee', '☕', '续命'],
+    ['clap', '👏', '瑞思拜']
+  ];
+
+  function wallMoodInfo(moodId) {
+    return WALL_MOODS.find(function (m) { return m.id === moodId; }) || WALL_MOODS[1];
+  }
+
+  function viewWall() {
+    const me = AuthAdapter.current() || {};
+    const all = S.isOnline() ? hub.wall.slice() : S.list('wall_posts').map(function (p) {
+      return {
+        id: p.id, content: p.content, mood: p.mood || 'daily', anonymous: Boolean(p.anonymous),
+        display_name: p.display_name || p.display_author || (p.anonymous ? '匿名研究员' : (me.name || '成员')),
+        can_edit: true, can_delete: true, edited_at: p.edited_at || null,
+        reactions: p.reactions && !Array.isArray(p.reactions) ? p.reactions : {},
+        my_reactions: p.my_reactions || [], comments: arr(p.comments), created_at: p.created_at
+      };
+    });
+    const list = all.filter(function (p) { return state.wallFilter === '全部' || (p.mood || 'daily') === state.wallFilter; });
+
+    let html = sectionHead(
+      '课题组吐槽墙',
+      '实验翻车互助、深夜科研碎碎念与发刊许愿池；仅课题组内部成员可见，匿名动态严格保护隐私。'
+    );
+
+    html += '<form id="wall-api-form" class="card wall-composer">' +
+      '<div class="wall-comp-head"><div class="wall-comp-title">' + icon('chat', 17) + '写下此刻的科研心情</div>' +
+      '<span class="wall-privacy-note">' + icon('lock', 13) + '仅组内可见 · 匿名绝不泄露真实身份</span></div>' +
+      '<div class="wall-mood-row" role="group" aria-label="心情标签">' + WALL_MOODS.map(function (m) {
+        const active = hub.wallComposeMood === m.id;
+        return '<button type="button" class="wall-mood-pill' + (active ? ' active' : '') + '" data-action="wall-pick-mood" data-value="' + m.id + '">' + m.emoji + ' ' + m.label + '</button>';
+      }).join('') + '</div>' +
+      '<textarea name="content" class="wall-textarea" rows="3" maxlength="2000" required placeholder="比如：WB 跑了三次终于出条带了！或者吐槽一下今天又堵了的微流控通道…"></textarea>' +
+      '<div class="wall-comp-foot">' +
+        '<div class="wall-identity-bar">' +
+          '<div class="wall-mode-switch" role="group" aria-label="署名方式">' +
+            '<button type="button" class="wall-mode-btn' + (hub.wallComposeAnon ? ' active' : '') + '" data-action="wall-set-anon" data-value="1">匿名发布</button>' +
+            '<button type="button" class="wall-mode-btn' + (!hub.wallComposeAnon ? ' active' : '') + '" data-action="wall-set-anon" data-value="0">实名（' + esc(me.name || '我') + '）</button>' +
+          '</div>' +
+          (hub.wallComposeAnon
+            ? '<input type="text" name="alias" class="wall-alias-input" maxlength="30" placeholder="可选匿名代号（如：凌晨电泳侠）" value="' + esc(hub.wallComposeAlias) + '">'
+            : '<span class="wall-realname-hint">将以「' + esc(me.name || '实名') + '」署名展示</span>') +
+        '</div>' +
+        '<button type="submit" class="btn btn-primary">贴上吐槽墙</button>' +
+      '</div>' +
+    '</form>';
+
+    html += '<div class="wall-filter-bar">' +
+      chips('wall-filter', [{ label: '全部', value: '全部', count: all.length }].concat(WALL_MOODS.map(function (m) {
+        return { label: m.emoji + ' ' + m.label, value: m.id, count: all.filter(function (p) { return (p.mood || 'daily') === m.id; }).length };
+      })), state.wallFilter) +
+      '<span class="small muted">' + list.length + ' 条动态</span>' +
+    '</div>';
+
+    if (!hub.wallLoaded && S.isOnline()) return html + '<div class="card"><div class="boot-loading"><span class="spinner"></span>正在加载吐槽墙…</div></div>';
+    if (!list.length) return html + '<div class="card">' + empty('当前分类下还没有动态，来贴第一张科研心情吧', 'chat') + '</div>';
+
+    html += '<div class="wall-grid">' + list.map(function (post) {
+      const mInfo = wallMoodInfo(post.mood);
+      const dispName = post.display_name || '匿名研究员';
+      const comments = arr(post.comments);
+      const commentsOpen = Boolean(hub.openWallComments[post.id]);
+      const myReacts = arr(post.my_reactions);
+      return '<article class="wall-card" data-mood="' + esc(post.mood || 'daily') + '" data-row-id="' + esc(post.id) + '">' +
+        '<div class="wc-head">' +
+          '<div class="wc-avatar' + (post.anonymous ? ' is-anon' : '') + '">' + esc(dispName.slice(0, 1)) + '</div>' +
+          '<div class="wc-meta">' +
+            '<div class="wc-author-row"><span class="wc-author">' + esc(dispName) + '</span>' + (post.anonymous ? '<span class="wc-anon-tag">匿名</span>' : '') + '</div>' +
+            '<div class="wc-time">' + esc(fmtTime(post.created_at)) + (post.edited_at ? ' <span class="wc-edited-tag" title="编辑于 ' + esc(fmtTime(post.edited_at)) + '">已编辑</span>' : '') + '</div>' +
+          '</div>' +
+          '<span class="wc-mood-tag">' + mInfo.emoji + ' ' + esc(mInfo.label) + '</span>' +
+          ((post.can_edit || post.can_delete) ? '<span class="row-actions">' +
+            (post.can_edit ? '<button type="button" class="btn btn-sm btn-ghost wc-edit-btn" data-action="wall-open-edit" data-id="' + esc(post.id) + '">' + icon('edit', 13) + '编辑</button>' : '') +
+            (post.can_delete ? iconBtn('trash', '删除动态', 'data-action="wall-api-del" data-id="' + esc(post.id) + '"', 'danger') : '') +
+          '</span>' : '') +
+        '</div>' +
+        '<div class="wc-body">' + esc(post.content || '') + '</div>' +
+        '<div class="wc-foot">' +
+          '<div class="wc-reacts">' + WALL_REACTIONS.map(function (r) {
+            const cnt = Number(post.reactions && post.reactions[r[0]]) || 0;
+            const on = myReacts.indexOf(r[0]) >= 0;
+            return '<button type="button" class="wc-react' + (on ? ' active' : '') + '" data-action="wall-api-react" data-id="' + esc(post.id) + '" data-emoji="' + r[0] + '" title="' + r[2] + '">' +
+              '<span>' + r[1] + '</span>' + (cnt ? '<span class="rc-num">' + cnt + '</span>' : '') + '</button>';
+          }).join('') + '</div>' +
+          '<button type="button" class="wc-comment-toggle' + (commentsOpen ? ' open' : '') + '" data-action="wall-toggle-comments" data-id="' + esc(post.id) + '">💬 评论 (' + comments.length + ')</button>' +
+        '</div>' +
+        (commentsOpen ? '<div class="wc-comments">' +
+          (comments.length ? '<div class="wc-comment-list">' + comments.map(function (c) {
+            return '<div class="wc-comment-item">' +
+              '<div class="wc-comment-top"><strong>' + esc(c.display_name || '匿名成员') + '</strong>' + (c.anonymous ? '<span class="wc-anon-tag">匿名</span>' : '') + '<span>· ' + esc(fmtTime(c.created_at)) + '</span>' +
+              (c.can_delete ? iconBtn('trash', '删除评论', 'data-action="wall-del-comment" data-id="' + esc(post.id) + '" data-cid="' + esc(c.id) + '"', 'danger') : '') + '</div>' +
+              '<div class="wc-comment-text">' + esc(c.content) + '</div>' +
+            '</div>';
+          }).join('') + '</div>' : '<div class="small muted">还没有评论，来暖心回应一下吧。</div>') +
+          '<form class="wc-reply-row wall-reply-form" data-id="' + esc(post.id) + '">' +
+            '<label class="inline-check small"><input type="checkbox" class="check" name="anonymous" checked><span>匿名</span></label>' +
+            '<input type="text" name="content" class="wc-reply-input" maxlength="1000" required placeholder="写下你的评论…">' +
+            '<button type="submit" class="btn btn-primary btn-sm wc-reply-send">回复</button>' +
+          '</form>' +
+        '</div>' : '') +
+      '</article>';
+    }).join('') + '</div>';
+    return html;
+  }
+
+  function openWallEditModal(postId) {
+    const post = hub.wall.find(function (p) { return p.id === postId; }) || S.find('wall_posts', postId);
+    if (!post || !post.can_edit && S.isOnline()) return;
+    showModal(
+      '<form id="wall-patch-form" class="modal-form" data-id="' + esc(post.id) + '">' +
+        '<div class="modal-head"><h3>' + icon('edit', 17) + ' 编辑吐槽墙动态</h3>' + iconBtn('close', '关闭', 'data-action="close-modal"') + '</div>' +
+        '<div class="modal-body"><div class="form-grid">' +
+          '<label class="field ' + (post.anonymous ? '' : 'full') + '"><span>心情标签</span><select name="mood">' + WALL_MOODS.map(function (m) {
+            return '<option value="' + m.id + '" ' + ((post.mood || 'daily') === m.id ? 'selected' : '') + '>' + m.emoji + ' ' + m.label + '</option>';
+          }).join('') + '</select></label>' +
+          (post.anonymous ? '<label class="field"><span>匿名代号</span><input type="text" name="alias" maxlength="30" value="' + esc(post.display_name || '') + '" placeholder="例如：匿名移液枪"></label>' : '') +
+          '<label class="field full"><span>动态内容<i class="req">*</i></span><textarea name="content" rows="5" maxlength="2000" required>' + esc(post.content || '') + '</textarea>' +
+          '<small class="field-hint">修改后将保留原有互动与评论，并在时间旁标记「已编辑」。</small></label>' +
+        '</div></div>' +
+        '<div class="modal-foot"><button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">保存修改</button></div>' +
+      '</form>'
+    );
+    const form = document.getElementById('wall-patch-form');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const content = form.elements.content.value.trim();
+      if (!content) { toast('动态内容不能为空', 'error'); return; }
+      const payload = { content: content, mood: form.elements.mood.value };
+      if (post.anonymous && form.elements.alias) payload.alias = form.elements.alias.value.trim();
+      const btn = form.querySelector('[type="submit"]'); btn.disabled = true;
+      try {
+        if (S.isOnline()) {
+          const out = await S.request('/api/wall/' + encodeURIComponent(post.id), { method: 'PATCH', body: payload });
+          const idx = hub.wall.findIndex(function (p) { return p.id === post.id; });
+          if (idx >= 0 && out.post) hub.wall[idx] = out.post;
+          else await loadWall(true);
+        } else {
+          Object.assign(post, payload, { display_name: payload.alias || post.display_name, edited_at: new Date().toISOString() });
+        }
+        closeModal(); render(); toast('动态已更新', 'success');
+      } catch (err) {
+        btn.disabled = false; toast('保存失败：' + err.message, 'error');
+      }
+    });
+  }
+
+  function wallClick(a, el) {
+    if (a === 'wall-pick-mood') {
+      const ta = document.querySelector('#wall-api-form textarea[name="content"]');
+      const aliasInp = document.querySelector('#wall-api-form input[name="alias"]');
+      const savedText = ta ? ta.value : '';
+      if (aliasInp) hub.wallComposeAlias = aliasInp.value;
+      hub.wallComposeMood = el.dataset.value;
+      render();
+      const nextTa = document.querySelector('#wall-api-form textarea[name="content"]');
+      if (nextTa && savedText) nextTa.value = savedText;
+      return true;
+    }
+    if (a === 'wall-set-anon') {
+      const ta = document.querySelector('#wall-api-form textarea[name="content"]');
+      const aliasInp = document.querySelector('#wall-api-form input[name="alias"]');
+      const savedText = ta ? ta.value : '';
+      if (aliasInp) hub.wallComposeAlias = aliasInp.value;
+      hub.wallComposeAnon = el.dataset.value === '1';
+      render();
+      const nextTa = document.querySelector('#wall-api-form textarea[name="content"]');
+      if (nextTa && savedText) nextTa.value = savedText;
+      return true;
+    }
+    if (a === 'wall-open-edit') { openWallEditModal(el.dataset.id); return true; }
+    if (a === 'wall-toggle-comments') { hub.openWallComments[el.dataset.id] = !hub.openWallComments[el.dataset.id]; render(); return true; }
+    if (a === 'wall-api-react') {
+      const id = el.dataset.id, emoji = el.dataset.emoji;
+      if (!S.isOnline()) return true;
+      S.request('/api/wall/' + encodeURIComponent(id) + '/react', { method: 'POST', body: { emoji: emoji } }).then(function (out) {
+        const idx = hub.wall.findIndex(function (p) { return p.id === id; });
+        if (idx >= 0 && out.post) hub.wall[idx] = out.post;
+        render();
+      }).catch(function (err) { toast('回应失败：' + err.message, 'error'); });
+      return true;
+    }
+    if (a === 'wall-api-del') {
+      const id = el.dataset.id;
+      confirmDialog({ title: '删除这条吐槽墙动态？', body: '删除后全组成员将无法再看到该动态。', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        const p = S.isOnline()
+          ? S.request('/api/wall/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () { hub.wall = hub.wall.filter(function (x) { return x.id !== id; }); })
+          : Promise.resolve(S.remove('wall_posts', id));
+        p.then(function () { render(); toast('动态已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    if (a === 'wall-del-comment') {
+      const postId = el.dataset.id, cid = el.dataset.cid;
+      confirmDialog({ title: '删除这条评论？', okText: '删除', danger: true }).then(function (ok) {
+        if (!ok) return;
+        S.request('/api/wall/' + encodeURIComponent(postId) + '/comments/' + encodeURIComponent(cid), { method: 'DELETE' }).then(function () {
+          return loadWall(true);
+        }).then(function () { render(); toast('评论已删除', 'success'); }).catch(function (err) { toast('删除失败：' + err.message, 'error'); });
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 视图：设置（含个性化工作台：5 款学术浅色配色 + 侧栏模块开关） ---------- */
   function viewSettings() {
     const cfg = S.aiConfig(), workspace = S.workspace() || {}, manage = S.can('manage'), personalPrefs = S.preferences();
+    const currentAccent = ACCENT_PALETTES.some(function (p) { return p.id === personalPrefs.accent; }) ? personalPrefs.accent : 'terracotta';
+    const hiddenSet = hiddenViewSet();
+    const optionalViews = NAV.flatMap(function (g) {
+      return g.items.filter(function (it) { return !CORE_VIEWS.has(it.id); }).map(function (it) {
+        return { id: it.id, label: it.label, icon: it.icon, group: g.group };
+      });
+    });
     const N = window.LabNotifications, nStatus = N ? N.status() : 'unsupported', prefs = N ? N.prefs() : {};
     const nText = { unsupported: '当前浏览器不支持通知', denied: '浏览器已拒绝通知权限，请在地址栏的网站设置中重新允许', enabled: '已开启', off: '未开启' }[nStatus];
     const toggle = function (key, label, hint) {
@@ -1461,17 +3175,42 @@
       '<li><strong>复盘统计</strong><span>上报记录、标签与任务完成情况会进入「可视化复盘」。</span></li></ol></div>' +
       '</div>' +
       '<div class="stack">' +
-      '<div class="card">' + sectionHead('外观与侧栏', '只影响你的账号', '<button class="btn btn-sm" type="button" data-action="nav-config">自定义侧栏</button>') +
-      '<div class="skin-picker"><h4>个人风格</h4><p class="small muted">只影响你的账号，可在不同设备间同步。</p><div class="skin-grid">' + [
-        { id: 'classic', title: '经典', text: '实验台的沉静青绿' },
-        { id: 'cosmic', title: '星河', text: '深空蓝与紫色微光' },
-        { id: 'sakura', title: '樱花', text: '柔和粉色与晨光' }
-      ].map(function (skin) { return '<button type="button" class="skin-card skin-' + skin.id + ' ' + (!personalPrefs.accentColor && personalPrefs.skin === skin.id ? 'is-selected' : '') + '" data-action="set-skin" data-value="' + skin.id + '"><span class="skin-preview"><i></i><i></i><i></i></span><strong>' + skin.title + '</strong><small>' + skin.text + '</small>' + (!personalPrefs.accentColor && personalPrefs.skin === skin.id ? '<span class="skin-current">使用中</span>' : '') + '</button>'; }).join('') + '</div></div>' +
-      '<div class="accent-custom"><label><input type="color" id="accent-picker" value="' + esc(personalPrefs.accentColor || '#2a7b5f') + '">自定义主题色</label>' +
-      '<button type="button" class="btn btn-sm" data-action="accent-save">应用颜色</button></div></div>' +
-      '<div class="card pet-settings">' + sectionHead('养一只桌宠', '点击头像换伙伴，金币和零食会保留。离开设置页就能看到它，按住拖动，轻点互动。') +
+      '<div class="card">' +
+        sectionHead('个性化工作台', '仅影响你本人的工作台界面，自动跨设备云端同步。') +
+        '<div class="perso-section">' +
+          '<div class="perso-subhead"><h4>学术纸感主题配色</h4><span class="small muted">5 款低疲劳暖色浅底方案</span></div>' +
+          '<div class="palette-cards">' + ACCENT_PALETTES.map(function (pal) {
+            const active = currentAccent === pal.id;
+            return '<button type="button" class="palette-card' + (active ? ' is-selected' : '') + '" data-action="set-accent-theme" data-value="' + pal.id + '" aria-pressed="' + active + '">' +
+              '<span class="pal-swatch" style="background:' + pal.bg + ';border-color:rgba(27,25,23,.12)">' +
+                '<i class="ps-side" style="background:' + pal.side + '"></i>' +
+                '<i class="ps-bar" style="background:' + pal.color + '"></i>' +
+                '<i class="ps-dot" style="background:' + pal.color + '"></i>' +
+              '</span>' +
+              '<span class="pal-meta"><strong>' + esc(pal.title) + '</strong><small>' + esc(pal.desc) + '</small></span>' +
+              (active ? '<span class="badge b-pku pal-current">使用中</span>' : '') +
+            '</button>';
+          }).join('') + '</div>' +
+        '</div>' +
+        '<div class="hr"></div>' +
+        '<div class="perso-section">' +
+          '<div class="perso-subhead">' +
+            '<div><h4>侧栏功能模块管理</h4><p class="small muted">按需精简左侧导航栏（总览、每日上报、通知与邮箱、设置为常驻核心模块）</p></div>' +
+            (hiddenSet.size ? '<button type="button" class="btn btn-sm" data-action="reset-hidden-views">恢复默认全部显示</button>' : '<span class="badge b-green">全部显示中</span>') +
+          '</div>' +
+          '<div class="nav-toggle-grid">' + optionalViews.map(function (v) {
+            const visible = !hiddenSet.has(v.id);
+            return '<button type="button" class="nav-mod-toggle' + (visible ? ' is-on' : ' is-off') + '" data-action="toggle-hidden-view" data-view="' + v.id + '" aria-pressed="' + visible + '">' +
+              '<span class="nmt-icon">' + icon(v.icon, 15) + '</span>' +
+              '<span class="nmt-label">' + esc(v.label) + '</span>' +
+              '<span class="nmt-state">' + (visible ? '显示' : '已隐藏') + '</span>' +
+            '</button>';
+          }).join('') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card pet-settings">' + sectionHead('桌面陪伴水獭与伙伴', '点击右下角伙伴即可打招呼并打开喂食 / 摸摸 / 小卖部面板，按住可自由拖动位置。') +
       petChoices(personalPrefs.pet) +
-      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在工作台显示桌宠</strong><small>只在你的工作台里出现</small></span></label>' +
+      '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petVisible" ' + (personalPrefs.petVisible ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>在工作台显示桌宠</strong><small>只在你的工作台右下角陪伴，随时点击互动</small></span></label>' +
       '<label class="switch pet-switch"><input type="checkbox" data-pref-key="petWander" ' + (personalPrefs.petWander !== false ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>让伙伴偶尔自己散步</strong><small>闲时也会挥手、跳跃。开启减少动画后暂停。</small></span></label>' +
       '<label class="switch pet-switch"><input type="checkbox" data-pref-key="reducedMotion" ' + (personalPrefs.reducedMotion ? 'checked' : '') + '><span class="sw-track"></span><span class="sw-text"><strong>减少动画</strong><small>照顾容易受动态效果影响的成员</small></span></label></div>' +
       '<div class="card">' + sectionHead('电脑通知', '工作台页面打开时，由浏览器发出提醒',
@@ -1705,6 +3444,10 @@
     if (view === 'papers') { state.paperQuery = ''; state.paperFilter = '全部'; }
     if (view === 'experiments') state.experimentQuery = '';
     if (view === 'projects') state.projectFilter = '全部';
+    if (view === 'rules') { state.ruleCategory = '全部'; state.ruleQuery = ''; }
+    if (view === 'knowledge') { state.knowledgeTab = '全部已发布'; state.knowledgeQuery = ''; }
+    if (view === 'meetings') { state.meetingType = '全部'; state.meetingPresenter = ''; state.meetingQuery = ''; }
+    if (view === 'ideas') { state.ideaDomain = '全部'; state.ideaStatus = '全部'; state.ideaQuery = ''; }
     if (view === 'calendar') {
       const e = S.find('events', id);
       if (e && e.date) {
@@ -1721,24 +3464,30 @@
     const push = function (item) { out.push(item); };
     NAV.forEach(function (g) {
       g.items.forEach(function (it) {
-        if (!q || hit(it.label) || hit(g.group)) push({ icon: it.icon, label: it.label, hint: '前往', run: function () { setView(it.id); } });
+        if (!q || hit(it.label) || hit(g.group) || hit(it.id)) push({ icon: it.icon, label: it.label, hint: '前往 · ' + g.group, run: function () { setView(it.id); } });
       });
     });
-    [
+    const quickActions = [
       { label: '今日上报', icon: 'edit', run: goReport },
       { label: '新建任务', icon: 'plus', run: function () { setView('tasks'); openForm('tasks'); } },
       { label: '新建项目', icon: 'plus', run: function () { setView('projects'); openForm('projects'); } },
       { label: '添加文献', icon: 'plus', run: function () { setView('papers'); openForm('papers'); } },
+      { label: 'EndNote 批量导入文献', icon: 'upload', run: function () { setView('papers'); openEndnoteBatchModal(); } },
+      { label: '投稿知识文章', icon: 'library', run: function () { setView('knowledge'); openKnowledgeFormModal(null); } },
+      { label: '上传组会 PPT', icon: 'slides', run: function () { setView('meetings'); openMeetingUploadModal(); } },
+      { label: '发布新灵感', icon: 'bulb', run: function () { hub.ideaComposerOpen = true; setView('ideas'); setTimeout(function () { const inp = document.getElementById('idea-title-inp'); if (inp) inp.focus(); }, 40); } },
       { label: '新建日程', icon: 'plus', run: function () { setView('calendar'); openForm('events'); } },
       { label: '新建实验记录', icon: 'plus', run: function () { setView('experiments'); openForm('experiments'); } },
       { label: '打开实验计时器', icon: 'timer', run: function () { if (window.LabTimers) window.LabTimers.toggle(true); } },
       { label: '键盘快捷键', icon: 'keyboard', run: function () { openShortcuts(); } }
-    ].forEach(function (a) { if (!q || hit(a.label)) push({ icon: a.icon, label: a.label, hint: '操作', run: a.run }); });
+    ];
+    if (canManageLab()) quickActions.splice(6, 0, { label: '发布规章制度', icon: 'policy', run: function () { setView('rules'); openRuleModal(null); } });
+    quickActions.forEach(function (a) { if (!q || hit(a.label)) push({ icon: a.icon, label: a.label, hint: '操作', run: a.run }); });
     if (!q) return out;
     const sources = [
       ['projects', 'projects', 'folder', '项目', function (p) { return [p.title, p.goal, p.notes]; }, function (p) { return p.kind + ' · 进度 ' + (Number(p.progress) || 0) + '%'; }],
       ['tasks', 'tasks', 'check', '任务', function (t) { return [t.title]; }, function (t) { return statusText(t.status) + ' · ' + member(t.assignee_id).name; }],
-      ['papers', 'papers', 'book', '文献', function (p) { return [p.title, p.authors, arr(p.tags).join(' '), p.venue]; }, function (p) { return [p.authors, p.year].filter(Boolean).join(' · '); }],
+      ['papers', 'papers', 'book', '文献', function (p) { return [p.title, p.authors, arr(p.tags).join(' '), p.venue, p.doi]; }, function (p) { return [p.authors, p.year].filter(Boolean).join(' · '); }],
       ['experiments', 'experiments', 'flask', '实验', function (r) { return [r.title, r.conclusion, r.results]; }, function (r) { return fmt(r.date || r.created_at); }],
       ['events', 'calendar', 'calendar', '日程', function (e) { return [e.title]; }, function (e) { return fmt(e.date) + ' · ' + e.type; }],
       ['analyses', 'analyses', 'chart', '分析', function (a) { return [a.title, a.dataset, a.script, a.result]; }, function (a) { return a.tool; }]
@@ -1747,6 +3496,18 @@
       S.list(src[0]).filter(function (row) { return src[4](row).some(hit); }).slice(0, 5).forEach(function (row) {
         push({ icon: src[2], label: row.title, sub: src[5](row), hint: src[3], run: function () { jumpTo(src[1], row.id); } });
       });
+    });
+    hub.rules.filter(function (r) { return [r.title, r.category, r.content].some(hit); }).slice(0, 4).forEach(function (r) {
+      push({ icon: 'policy', label: r.title, sub: r.category + ' · v' + (r.version || '1.0'), hint: '规章制度', run: function () { jumpTo('rules', r.id); } });
+    });
+    hub.knowledge.filter(function (p) { return p.status === 'approved' && [p.title, p.category, p.summary, arr(p.tags).join(' ')].some(hit); }).slice(0, 4).forEach(function (p) {
+      push({ icon: 'library', label: p.title, sub: p.category + ' · ' + (p.author_name || '成员'), hint: '公共知识库', run: function () { jumpTo('knowledge', p.id); openKnowledgeReaderModal(p.id); } });
+    });
+    hub.meetings.filter(function (m) { return [m.title, m.presenter_name, m.session_type, m.summary].some(hit); }).slice(0, 4).forEach(function (m) {
+      push({ icon: 'slides', label: m.title, sub: [m.meeting_date, m.presenter_name].filter(Boolean).join(' · '), hint: '组会 PPT', run: function () { jumpTo('meetings', m.id); } });
+    });
+    hub.ideas.filter(function (i) { return [i.title, i.domain, i.content, i.author_name].some(hit); }).slice(0, 4).forEach(function (i) {
+      push({ icon: 'bulb', label: i.title, sub: i.domain + ' · ' + (i.author_name || '成员'), hint: '灵感墙', run: function () { jumpTo('ideas', i.id); } });
     });
     return out;
   }
@@ -1903,8 +3664,19 @@
   const VIEWS = {
     overview: viewOverview, daily: viewDaily, projects: viewProjects, tasks: viewTasks,
     experiments: viewExperiments, papers: viewPapers, calendar: viewCalendar, analyses: viewAnalyses, reviews: viewReviews,
-    nudges: viewNudges, mailbox: viewMailbox, protocols: viewProtocols, wall: viewWall, resources: resources.view, members: viewMembers, settings: viewSettings
+    nudges: viewNudges, mailbox: viewMailbox, ideas: viewIdeas, wall: viewWall,
+    protocols: viewProtocols, knowledge: viewKnowledge, meetings: viewMeetings, rules: viewRules,
+    resources: resources.view, members: viewMembers, settings: viewSettings
   };
+  function refreshViewData(v) {
+    if (!S.isOnline() || !S.isAuthenticated()) return;
+    if (v === 'rules') loadRules(false);
+    else if (v === 'knowledge') loadKnowledge(false);
+    else if (v === 'meetings') loadMeetings(false);
+    else if (v === 'ideas') loadIdeas(false);
+    else if (v === 'wall') loadWall(false);
+    else if (v === 'mailbox') loadMail(false);
+  }
   function render() {
     const root = document.getElementById('view');
     // 重绘会替换输入框：记住焦点与光标位置，搜索时才能连续输入
@@ -1941,6 +3713,7 @@
     state.view = v;
     if (location.hash !== '#/' + v) location.hash = '#/' + v;
     render();
+    refreshViewData(v);
     if (changed && !state.flashId) window.scrollTo(0, 0);
   }
   async function uploadExperimentFiles(input) {
@@ -2006,11 +3779,19 @@
   };
   function savePersonalPreferences(patch) {
     const previous = S.preferences();
-    if (patch.skin || patch.accentColor) Theme.setSkin(patch.skin || previous.skin, patch.accentColor);
+    if (patch.accent !== undefined || patch.skin !== undefined || patch.accentColor !== undefined) {
+      applyAccentTheme(Object.assign({}, previous, patch));
+    }
     if (patch.reducedMotion !== undefined) document.documentElement.toggleAttribute('data-reduced-motion', Boolean(patch.reducedMotion));
-    return S.setPreferences(patch).then(function () { render(); toast('个人设置已保存', 'success'); }).catch(function (err) {
-      Theme.setSkin(previous.skin, previous.accentColor); document.documentElement.toggleAttribute('data-reduced-motion', Boolean(previous.reducedMotion));
-      render(); toast('个人设置保存失败：' + err.message, 'error');
+    return S.setPreferences(patch).then(function (updated) {
+      applyAccentTheme(updated);
+      render();
+      toast('个性化设置已保存', 'success');
+    }).catch(function (err) {
+      applyAccentTheme(previous);
+      document.documentElement.toggleAttribute('data-reduced-motion', Boolean(previous.reducedMotion));
+      render();
+      toast('设置保存失败：' + err.message, 'error');
     });
   }
   function petStatRow(label, value, key) {
@@ -2196,19 +3977,20 @@
   function renderPetWidget() {
     const dock = document.getElementById('pet-companion');
     if (!dock) return;
-    const prefs = S.preferences(), pet = PETS[prefs.pet] || PETS.otter, petState = prefs.petState || LabPet.advance(null);
+    const prefs = S.preferences(), petKey = PETS[prefs.pet] ? prefs.pet : 'otter';
+    const pet = PETS[petKey] || PETS.otter, petState = prefs.petState || LabPet.advance(null);
     const user = S.currentUser(), userId = user && user.id || '';
-    const changed = userId !== petOwner || prefs.pet !== petCharacter;
-    const hidden = !prefs.petVisible || !S.isAuthenticated() || state.view === 'settings';
+    const changed = userId !== petOwner || petKey !== petCharacter;
+    const hidden = prefs.petVisible === false || (S.isOnline() && !S.isAuthenticated());
     if (changed || hidden) {
       stopPetMotion(dock); petPanelOpen = petShopOpen = false;
-      if (changed) { petOwner = userId; petCharacter = prefs.pet; petSpot = null; }
+      if (changed) { petOwner = userId; petCharacter = petKey; petSpot = null; }
       if (hidden) { dock.innerHTML = ''; dock.hidden = true; return; }
     }
     dock.hidden = false;
     const mood = LabPet.mood(petState);
     dock.innerHTML = '<div class="pet-speech-area">' + (petLine && !petPanelOpen ? '<span class="pet-speech-bubble" role="status">' + esc(petLine) + '</span>' : '') + '</div>' +
-      '<button type="button" class="pet-avatar pet-' + esc(prefs.pet) + '" data-action="pet-open" data-pet-drag-handle aria-label="打开' + esc(pet.name) + '互动面板，按住可拖动" aria-expanded="' + Boolean(petPanelOpen) + '"><span class="pet-spark">✦</span><span class="pet-art" aria-hidden="true">' + petArt[prefs.pet] + '</span><span class="pet-name">' + esc(pet.name) + '</span><span class="pet-mood-dot" aria-label="' + esc(mood.label) + '">' + mood.emoji + '</span></button>' +
+      '<button type="button" class="pet-avatar pet-' + esc(petKey) + '" data-action="pet-open" data-pet-drag-handle aria-label="点击与' + esc(pet.name) + '互动，按住可拖动" aria-expanded="' + Boolean(petPanelOpen) + '"><span class="pet-spark">✦</span><span class="pet-art" aria-hidden="true">' + (petArt[petKey] || petArt.otter) + '</span><span class="pet-name">' + esc(pet.name) + '</span><span class="pet-mood-dot" aria-label="' + esc(mood.label) + '">' + mood.emoji + '</span></button>' +
       (petPanelOpen ? renderPetPanel(pet, petState) : '');
     positionPetWidget();
   }
@@ -2314,12 +4096,14 @@
     if (e.type === 'keydown') {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       e.preventDefault();
-    } else if (e.type === 'click' && e.pointerType !== 'touch' && e.pointerType !== 'pen' &&
-      !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) && !(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
+    }
     openForm('events', null, { date: cell.dataset.calendarDate });
   }
-  ['dblclick', 'click', 'keydown'].forEach(type => document.addEventListener(type, addCalendarEvent));
+  ['dblclick', 'keydown'].forEach(function (type) { document.addEventListener(type, addCalendarEvent); });
   document.addEventListener('click', function (e) {
+    if (petPanelOpen && !e.target.closest('#pet-companion') && !e.target.closest('[data-action="pref-pet"]')) {
+      petPanelOpen = false; petShopOpen = false; renderPetWidget();
+    }
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const a = el.dataset.action;
@@ -2331,14 +4115,33 @@
     if (a === 'pal-run') { runPalette(Number(el.dataset.index)); return; }
     if (a === 'open-sidebar') { openSidebar(); return; }
     if (a === 'close-sidebar') { closeSidebar(); return; }
-    if (a === 'pet-open') { petPanelOpen = !petPanelOpen; if (!petPanelOpen) petShopOpen = false; renderPetWidget(); return; }
-    if (a === 'pet-close') { petPanelOpen = false; petShopOpen = false; renderPetWidget(); return; }
-    if (a === 'pet-choose') {
-      setView('settings');
-      document.querySelector('.pet-settings').scrollIntoView({ block: 'start' });
+    if (a === 'pet-open') {
+      petPanelOpen = !petPanelOpen;
+      if (!petPanelOpen) petShopOpen = false;
+      renderPetWidget();
+      if (petPanelOpen) {
+        const pet = PETS[S.preferences().pet] || PETS.otter;
+        animatePet('wave', pet.lines[Math.floor(Math.random() * pet.lines.length)], 1650, '💛');
+      }
       return;
     }
-    if (a === 'pref-pet') { petPanelOpen = false; petShopOpen = false; petSpot = null; savePersonalPreferences({ pet: el.dataset.id }); return; }
+    if (a === 'pet-close') { petPanelOpen = false; petShopOpen = false; renderPetWidget(); return; }
+    if (a === 'pet-choose') {
+      petPanelOpen = false; petShopOpen = false;
+      setView('settings');
+      const sec = document.querySelector('.pet-settings');
+      if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (a === 'pref-pet') {
+      const nextId = el.dataset.id;
+      petPanelOpen = false; petShopOpen = false; petSpot = null;
+      savePersonalPreferences({ pet: nextId }).then(function () {
+        const chosen = PETS[nextId] || PETS.otter;
+        animatePet('wave', chosen.lines[0], 1700, '✨');
+      });
+      return;
+    }
     if (a === 'pet-motion') {
       if (el.dataset.motion === 'walk') walkPet(true);
       else if (el.dataset.motion === 'jump') animatePet('jump', '耶！跳起来啦！', 1500, '✨');
@@ -2353,20 +4156,31 @@
       savePersonalPreferences({ petPosition: null });
       return;
     }
-    if (a === 'nav-config') { customizeNav(); return; }
-    if (a === 'nav-more') {
-      state.moreOpen = !state.moreOpen; renderNav();
-      document.querySelector('[data-action="nav-more"]').focus({ preventScroll: true });
+    if (a === 'set-accent-theme') {
+      savePersonalPreferences({ accent: el.dataset.value, accentColor: null });
       return;
     }
-    if (a === 'endnote-import') { window.LabEndNote.open({ S, esc, toast, render, closeModal, icon, showModal }); return; }
+    if (a === 'toggle-hidden-view') {
+      const vId = el.dataset.view;
+      if (!vId || CORE_VIEWS.has(vId)) return;
+      const set = hiddenViewSet();
+      if (set.has(vId)) set.delete(vId); else set.add(vId);
+      savePersonalPreferences({ hiddenViews: Array.from(set) });
+      return;
+    }
+    if (a === 'reset-hidden-views') {
+      savePersonalPreferences({ hiddenViews: [] });
+      return;
+    }
+    if (a === 'endnote-batch-open') { openEndnoteBatchModal(); return; }
+    if (a === 'endnote-import') { openEndnoteBatchModal(); return; }
     if (a.startsWith('res-')) { resources.click(el, e); return; }
-    if (a === 'accent-save') { savePersonalPreferences({ accentColor: document.getElementById('accent-picker').value }); return; }
-    if (a === 'set-skin') {
-      savePersonalPreferences({ skin: el.dataset.value, accentColor: null });
-      return;
-    }
     if (mailClick(a, el)) return;
+    if (rulesClick(a, el)) return;
+    if (knowledgeClick(a, el)) return;
+    if (meetingsClick(a, el)) return;
+    if (ideasClick(a, el)) return;
+    if (wallClick(a, el)) return;
     if (a === 'nav') { setView(el.dataset.view); return; }
     if (a === 'go-report') { goReport(); return; }
     if (a === 'new') {
@@ -2596,19 +4410,26 @@
     const handle = e.target.closest && e.target.closest('#pet-companion [data-pet-drag-handle]');
     const dock = handle && document.getElementById('pet-companion');
     if (!dock || dock.hidden) return;
-    stopPetMotion(dock);
     const rect = dock.getBoundingClientRect();
-    dock.style.transition = 'none'; dock.style.left = rect.left + 'px'; dock.style.top = rect.top + 'px'; dock.style.right = 'auto'; dock.style.bottom = 'auto';
-    petDrag = { pointerId: e.pointerId, handle: handle, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top, left: rect.left, top: rect.top, moved: false };
-    try { handle.setPointerCapture(e.pointerId); } catch (_) { /* Older browsers can still use document-level pointer events. */ }
+    // Do NOT call setPointerCapture on pointerdown before movement: in Safari/WebKit,
+    // capturing pointer on an ancestor when pointerdown hit a child SVG suppresses the click event.
+    petDrag = { pointerId: e.pointerId, handle: handle, startX: e.clientX, startY: e.clientY, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top, left: rect.left, top: rect.top, moved: false };
   });
   document.addEventListener('pointermove', function (e) {
     if (!petDrag || (petDrag.pointerId !== undefined && e.pointerId !== petDrag.pointerId)) return;
-    const dx = e.clientX - (petDrag.left + petDrag.offsetX), dy = e.clientY - (petDrag.top + petDrag.offsetY);
-    if (!petDrag.moved && Math.hypot(dx, dy) < 5) return;
-    petDrag.moved = true;
+    const dx = e.clientX - petDrag.startX, dy = e.clientY - petDrag.startY;
     const dock = document.getElementById('pet-companion');
     if (!dock) return;
+    if (!petDrag.moved) {
+      if (Math.hypot(dx, dy) < 7) return;
+      petDrag.moved = true;
+      stopPetMotion(dock);
+      const rect = dock.getBoundingClientRect();
+      petDrag.offsetX = petDrag.startX - rect.left;
+      petDrag.offsetY = petDrag.startY - rect.top;
+      dock.style.transition = 'none';
+      try { petDrag.handle.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     const maxLeft = Math.max(8, window.innerWidth - dock.offsetWidth - 8), maxTop = Math.max(8, window.innerHeight - dock.offsetHeight - 8);
     const left = Math.max(8, Math.min(maxLeft, e.clientX - petDrag.offsetX));
     const top = Math.max(8, Math.min(maxTop, e.clientY - petDrag.offsetY));
@@ -2625,6 +4446,7 @@
     dock.classList.remove('pet-is-dragging', 'pet-is-walking');
     dock.style.transition = '';
     if (!drag.moved) return;
+    try { drag.handle.releasePointerCapture(e.pointerId); } catch (_) {}
     petSuppressClickUntil = Date.now() + 350;
     const rect = dock.getBoundingClientRect();
     const position = petPercent(dock, rect.left, rect.top);
@@ -2653,20 +4475,74 @@
       S.sharePaper(paperId, recipientId).then(function () { closeModal(); render(); toast('文献及附件已分享', 'success'); }).catch(function (err) { if (button) { button.disabled = false; button.textContent = '发送'; } toast('分享失败：' + err.message, 'error'); });
       return;
     }
-    if (form.id === 'wall-edit-form' || form.id === 'wall-comment-form') { e.preventDefault(); discussion.submit(form); return; }
-    if (form.id === 'wall-form') {
+    if (form.id === 'idea-compose-form') {
       e.preventDefault();
-      const content = form.elements.content.value.trim(), button = form.querySelector('[type=submit]');
-      if (!content || button.disabled) { form.elements.content.focus(); return; }
-      button.disabled = true;
-      const item = { content, category: form.elements.category.value, color: form.elements.color.value, anonymous: form.elements.anonymous.checked };
-      if (!S.isOnline()) Object.assign(item, { created_by: S.currentUser().id, created_at: new Date().toISOString(), display_author: item.anonymous ? '匿名成员' : S.currentUser().name });
-      S.createAsync('wall_posts', item).then(function () {
-        if (state.wallFilter !== '全部') state.wallFilter = item.category;
-        render(); toast('纸条已贴上墙', 'success');
-      }).catch(function (err) { button.disabled = false; toast('发布失败：' + err.message, 'error'); });
+      const title = form.elements.title.value.trim(), content = form.elements.content.value.trim();
+      if (!title || !content) { toast('请填写灵感标题与详细构想', 'error'); return; }
+      const tags = form.elements.tags.value.split(/[,，]/).map(function (t) { return t.trim(); }).filter(Boolean).slice(0, 10);
+      const btn = form.querySelector('[type="submit"]'); if (btn) btn.disabled = true;
+      const payload = { title: title, content: content, domain: hub.ideaComposeDomain, tags: tags, status: 'seed' };
+      const p = S.isOnline()
+        ? S.request('/api/ideas', { method: 'POST', body: payload }).then(function () { return loadIdeas(true); })
+        : Promise.resolve(hub.ideas.unshift(Object.assign({ id: 'ida_' + Date.now(), author_id: (AuthAdapter.current() || {}).id, author_name: (AuthAdapter.current() || {}).name || '成员', upvote_count: 0, upvoted_by_me: false, comment_count: 0, comments: [], can_manage: true, created_at: new Date().toISOString() }, payload)));
+      p.then(function () { render(); toast('新灵感已发布，欢迎邀请组员研讨', 'success'); })
+        .catch(function (err) { if (btn) btn.disabled = false; toast('发布失败：' + err.message, 'error'); });
       return;
     }
+    if (form.classList && form.classList.contains('idea-comment-form')) {
+      e.preventDefault();
+      const ideaId = form.dataset.id, content = form.elements.content.value.trim();
+      if (!content) return;
+      const btn = form.querySelector('[type="submit"]'); if (btn) btn.disabled = true;
+      const p = S.isOnline()
+        ? S.request('/api/ideas/' + encodeURIComponent(ideaId) + '/comment', { method: 'POST', body: { content: content } }).then(function (out) {
+            const idx = hub.ideas.findIndex(function (i) { return i.id === ideaId; });
+            if (idx >= 0 && out.idea) hub.ideas[idx] = out.idea;
+          })
+        : Promise.resolve((function () {
+            const idea = hub.ideas.find(function (i) { return i.id === ideaId; });
+            if (idea) { idea.comments = arr(idea.comments).concat({ id: 'ic_' + Date.now(), author_name: (AuthAdapter.current() || {}).name || '成员', content: content, can_delete: true, created_at: new Date().toISOString() }); idea.comment_count = idea.comments.length; }
+          })());
+      p.then(function () { hub.openIdeaComments[ideaId] = true; render(); toast('讨论已发送', 'success'); })
+        .catch(function (err) { if (btn) btn.disabled = false; toast('发送失败：' + err.message, 'error'); });
+      return;
+    }
+    if (form.id === 'wall-api-form') {
+      e.preventDefault();
+      const content = form.elements.content.value.trim();
+      if (!content) { form.elements.content.focus(); return; }
+      const alias = form.elements.alias ? form.elements.alias.value.trim() : '';
+      hub.wallComposeAlias = alias;
+      const btn = form.querySelector('[type="submit"]'); if (btn) btn.disabled = true;
+      const payload = { content: content, mood: hub.wallComposeMood, anonymous: hub.wallComposeAnon, alias: alias };
+      const p = S.isOnline()
+        ? S.request('/api/wall', { method: 'POST', body: payload }).then(function (out) {
+            if (out.post) hub.wall.unshift(out.post); else return loadWall(true);
+          })
+        : Promise.resolve(S.create('wall_posts', Object.assign({ created_at: new Date().toISOString(), display_name: hub.wallComposeAnon ? (alias || '匿名研究员') : ((AuthAdapter.current() || {}).name || '成员'), can_edit: true, can_delete: true }, payload)));
+      p.then(function () {
+        if (state.wallFilter !== '全部' && state.wallFilter !== hub.wallComposeMood) state.wallFilter = '全部';
+        render(); toast('已贴上吐槽墙', 'success');
+      }).catch(function (err) { if (btn) btn.disabled = false; toast('发布失败：' + err.message, 'error'); });
+      return;
+    }
+    if (form.classList && form.classList.contains('wall-reply-form')) {
+      e.preventDefault();
+      const postId = form.dataset.id, content = form.elements.content.value.trim();
+      if (!content) return;
+      const anonymous = Boolean(form.elements.anonymous && form.elements.anonymous.checked);
+      const btn = form.querySelector('[type="submit"]'); if (btn) btn.disabled = true;
+      const p = S.isOnline()
+        ? S.request('/api/wall/' + encodeURIComponent(postId) + '/comment', { method: 'POST', body: { content: content, anonymous: anonymous } }).then(function (out) {
+            const idx = hub.wall.findIndex(function (x) { return x.id === postId; });
+            if (idx >= 0 && out.post) hub.wall[idx] = out.post;
+          })
+        : Promise.resolve();
+      p.then(function () { hub.openWallComments[postId] = true; render(); toast('评论已发送', 'success'); })
+        .catch(function (err) { if (btn) btn.disabled = false; toast('评论失败：' + err.message, 'error'); });
+      return;
+    }
+    if (form.id === 'wall-edit-form' || form.id === 'wall-comment-form') { e.preventDefault(); discussion.submit(form); return; }
     if (form.id === 'milestone-form') {
       e.preventDefault();
       const title = val('ms-title').trim(), due = val('ms-due');
@@ -2682,7 +4558,7 @@
     if (t.classList.contains('experiment-file-input')) { uploadExperimentFiles(t); return; }
     if (t.classList.contains('paper-file-input')) { uploadPaperFiles(t); return; }
     if (t.classList.contains('protocol-file-input')) { uploadProtocolFiles(t); return; }
-    if (t.id === 'user-select') { AuthAdapter.switchTo(t.value); const prefs = S.preferences(); Theme.setSkin(prefs.skin, prefs.accentColor); document.documentElement.toggleAttribute('data-reduced-motion', prefs.reducedMotion); state.moreOpen = false; toast('已切换为 ' + AuthAdapter.current().name); render(); return; }
+    if (t.id === 'user-select') { AuthAdapter.switchTo(t.value); const prefs = S.preferences(); applyAccentTheme(prefs); document.documentElement.toggleAttribute('data-reduced-motion', Boolean(prefs.reducedMotion)); toast('已切换为 ' + AuthAdapter.current().name); render(); return; }
     if (t.id === 'import-file') {
       const file = t.files && t.files[0];
       if (!file) return;
@@ -2691,6 +4567,20 @@
         state.aiDraft = null; state.reportForm = null; state.weeklyDraft = null;
         toast('已导入备份数据', 'success'); render();
       }).catch(function (err) { toast('导入失败：' + (err instanceof SyntaxError ? '不是有效的 JSON 文件' : err.message), 'error'); });
+      return;
+    }
+    if (t.dataset.action === 'idea-status-change') {
+      const ideaId = t.dataset.id, nextStatus = t.value;
+      if (!S.isOnline()) {
+        const idea = hub.ideas.find(function (i) { return i.id === ideaId; });
+        if (idea) idea.status = nextStatus;
+        render(); toast('灵感阶段已更新', 'success'); return;
+      }
+      S.request('/api/ideas/' + encodeURIComponent(ideaId), { method: 'PATCH', body: { status: nextStatus } }).then(function (out) {
+        const idx = hub.ideas.findIndex(function (i) { return i.id === ideaId; });
+        if (idx >= 0 && out.idea) hub.ideas[idx] = out.idea;
+        render(); toast('灵感阶段已更新', 'success');
+      }).catch(function (err) { toast('状态更新失败：' + err.message, 'error'); render(); });
       return;
     }
     if (t.classList.contains('paper-state')) { S.update('papers', t.dataset.id, { read_state: t.value }); toast('阅读状态已更新', 'success'); render(); return; }
@@ -2733,7 +4623,12 @@
       if (e.key === 'Enter') { e.preventDefault(); runPalette(palette.index); }
       return;
     }
-    if (e.key === 'Escape') { if (modalOpen()) closeModal(); else closeSidebar(); return; }
+    if (e.key === 'Escape') {
+      if (modalOpen()) closeModal();
+      else if (petPanelOpen) { petPanelOpen = false; petShopOpen = false; renderPetWidget(); }
+      else closeSidebar();
+      return;
+    }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     if (e.key === '/' && !typing && !modalOpen() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openPalette(); return; }
     if (typing || modalOpen() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
@@ -2748,7 +4643,7 @@
 
   /* 键盘快捷键：g + 字母跳转，n 新建，t 计时器，? 帮助 */
   let gPending = 0;
-  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', k: 'protocols', w: 'wall', m: 'members', s: 'settings' };
+  const GOTO = { o: 'overview', d: 'daily', p: 'projects', t: 'tasks', e: 'experiments', l: 'papers', c: 'calendar', a: 'analyses', r: 'reviews', u: 'nudges', i: 'ideas', w: 'wall', k: 'protocols', b: 'knowledge', v: 'meetings', h: 'rules', m: 'members', s: 'settings' };
   const NEW_FOR = { projects: 'projects', tasks: 'tasks', experiments: 'experiments', papers: 'papers', calendar: 'events', analyses: 'analyses', reviews: 'reviews', nudges: 'nudges' };
   function openShortcuts() {
     const mod = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
@@ -2796,7 +4691,7 @@
   window.addEventListener('hashchange', function () {
     const v = viewFromHash();
     if (v === state.view) return;
-    state.view = v; closeSidebar(); closePalette(); render(); window.scrollTo(0, 0);
+    state.view = v; closeSidebar(); closePalette(); render(); refreshViewData(v); window.scrollTo(0, 0);
   });
   document.getElementById('quick-report').addEventListener('click', goReport);
   S.onError(function (err) {
@@ -2810,6 +4705,7 @@
   schedulePetWander();
   if (S.isOnline()) {
     loadMail();
+    loadHubAll(false);
     setInterval(function () { if (!document.hidden) loadMail(true); }, 60000);
   }
   if (window.LabNotifications) window.LabNotifications.check();

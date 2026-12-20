@@ -18,6 +18,16 @@ const LabPet = require('../js/pet.js');
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'lab-workbench.json');
+const SLIDES_DIR = path.join(DATA_DIR, 'meeting-slides');
+const MAX_SLIDE_BYTES = 95 * 1024 * 1024;
+const SLIDE_TYPES = {
+  '.pdf': 'application/pdf',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.key': 'application/vnd.apple.keynote',
+  '.odp': 'application/vnd.oasis.opendocument.presentation',
+  '.zip': 'application/zip'
+};
 const ATTACHMENT_DIR = path.join(DATA_DIR, 'attachments');
 const SCHOOL_ICON_KEY_FILE = path.join(DATA_DIR, 'school-icon-key');
 const PORT = Number(process.env.PORT || 9013);
@@ -64,7 +74,8 @@ const WALL_CATEGORIES = ['科研脑洞', '实验翻车', '今日进度', '生活
 const WALL_COLORS = ['rose', 'mint', 'lavender', 'butter', 'sky'];
 const SKINS = ['classic', 'cosmic', 'sakura'];
 const PETS = Object.keys(LabPet.characters);
-const DEFAULT_USER_PREFERENCES = { skin: 'classic', accentColor: null, pinnedViews: null, pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null };
+const ACCENT_THEMES = ['terracotta', 'sage', 'indigo', 'amber', 'graphite'];
+const DEFAULT_USER_PREFERENCES = { skin: 'classic', accent: 'terracotta', hiddenViews: [], accentColor: null, pinnedViews: null, pet: 'otter', petVisible: true, petWander: true, reducedMotion: false, petPosition: null };
 
 let db = null;
 let writeChain = Promise.resolve();
@@ -311,7 +322,7 @@ function defaultDb() {
     daily_logs: [], weekly_reports: [], reviews: [], protocols: [], nudges: [],
     protocol_access_requests: [],
     sessions: {}, notification_subscriptions: [], notification_preferences: [],
-    protocol_requests: [], resources: [],
+    protocol_requests: [], resources: [], wall_posts: [], rules: [], knowledge_posts: [], meeting_slides: [], ideas: [],
     audit_logs: [], settings: { ai: { provider: ENV_AI_PROVIDER, baseUrl: ENV_AI_BASE_URL, model: ENV_AI_MODEL, chatPath: ENV_AI_CHAT_PATH, reasoningEffort: ENV_AI_REASONING } },
     mail_items: []
   };
@@ -351,6 +362,11 @@ function normalizeDb() {
   if (!Array.isArray(db.mail_items)) db.mail_items = [];
   if (!Array.isArray(db.protocol_requests)) db.protocol_requests = [];
   if (!Array.isArray(db.resources)) db.resources = [];
+  if (!Array.isArray(db.wall_posts)) db.wall_posts = [];
+  if (!Array.isArray(db.rules)) db.rules = [];
+  if (!Array.isArray(db.knowledge_posts)) db.knowledge_posts = [];
+  if (!Array.isArray(db.meeting_slides)) db.meeting_slides = [];
+  if (!Array.isArray(db.ideas)) db.ideas = [];
   const piUser = (db.users || []).find(u => u.role === 'pi');
   db.projects.forEach(p => {
     if (!p.owner_id && (p.created_by || p.lead_id)) p.owner_id = p.created_by || p.lead_id;
@@ -476,6 +492,82 @@ function addAudit(user, action, entity, entityId, details) {
   db.audit_logs.push({ id: id('audit'), workspace_id: workspace && workspace.id, actor_id: user && user.id, action, entity, entity_id: entityId || '', details: details || {}, created_at: now() });
 }
 function isPi(user) { return roleIsPI(user); }
+function canManageLab(user) { return Boolean(user && (user.role === 'pi' || user.role === 'admin')); }
+function streamSlideUpload(req, filePath, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0, settled = false;
+    const ws = fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+    const fail = (err) => {
+      if (settled) return; settled = true;
+      req.unpipe(ws);
+      ws.destroy();
+      fsp.unlink(filePath).catch(() => {});
+      reject(err);
+    };
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) fail(Object.assign(new Error('文件不能超过 95 MB'), { status: 413 }));
+    });
+    req.on('error', fail);
+    ws.on('error', fail);
+    ws.on('finish', () => {
+      if (settled) return; settled = true;
+      resolve(size);
+    });
+    req.pipe(ws);
+  });
+}
+function publicRule(r, user) {
+  const totalMembers = (db.users || []).filter(u => u.workspace_id === r.workspace_id && u.status !== 'disabled').length;
+  const ackIds = Array.isArray(r.ack_user_ids) ? r.ack_user_ids : [];
+  return Object.assign(clone(r), {
+    acked_by_me: Boolean(user && ackIds.includes(user.id)),
+    ack_count: ackIds.length,
+    total_members: totalMembers,
+    can_manage: canManageLab(user)
+  });
+}
+function publicKnowledge(k, user) {
+  const likes = Array.isArray(k.liked_user_ids) ? k.liked_user_ids : [];
+  const comments = (Array.isArray(k.comments) ? k.comments : []).map(c => ({
+    id: c.id, user_id: c.user_id, author_name: c.author_name, content: c.content, created_at: c.created_at,
+    can_delete: Boolean(user && (canManageLab(user) || c.user_id === user.id))
+  }));
+  return {
+    id: k.id, workspace_id: k.workspace_id, title: k.title || '', category: k.category || '',
+    tags: Array.isArray(k.tags) ? clone(k.tags) : [], summary: k.summary || '', content: k.content || '',
+    links: Array.isArray(k.links) ? clone(k.links) : [], status: k.status || 'pending',
+    author_id: k.author_id || '', author_name: k.author_name || '',
+    review_note: k.review_note || '', reviewed_by: k.reviewed_by || '', reviewed_at: k.reviewed_at || null,
+    like_count: likes.length, liked_by_me: Boolean(user && likes.includes(user.id)),
+    comment_count: comments.length, comments,
+    can_edit: Boolean(user && (canManageLab(user) || k.author_id === user.id)),
+    can_delete: Boolean(user && (canManageLab(user) || k.author_id === user.id)),
+    created_at: k.created_at, updated_at: k.updated_at || k.created_at
+  };
+}
+function publicMeeting(m, user) {
+  return Object.assign(clone(m), {
+    file_url: '/api/meetings/' + m.id + '/file',
+    can_edit: Boolean(user && (canManageLab(user) || m.uploaded_by === user.id))
+  });
+}
+function publicIdea(idea, user) {
+  const upvotes = Array.isArray(idea.upvoted_user_ids) ? idea.upvoted_user_ids : [];
+  const comments = (Array.isArray(idea.comments) ? idea.comments : []).map(c => ({
+    id: c.id, user_id: c.user_id, author_name: c.author_name, content: c.content, created_at: c.created_at,
+    can_delete: Boolean(user && (canManageLab(user) || c.user_id === user.id))
+  }));
+  return {
+    id: idea.id, workspace_id: idea.workspace_id, title: idea.title || '', content: idea.content || '',
+    domain: idea.domain || '', tags: Array.isArray(idea.tags) ? clone(idea.tags) : [],
+    status: idea.status || 'seed', author_id: idea.author_id || '', author_name: idea.author_name || '',
+    upvote_count: upvotes.length, upvoted_by_me: Boolean(user && upvotes.includes(user.id)),
+    comment_count: comments.length, comments,
+    can_manage: Boolean(user && (canManageLab(user) || idea.author_id === user.id)),
+    created_at: idea.created_at, updated_at: idea.updated_at || idea.created_at
+  };
+}
 function workspaceRows(collection, user) {
   const workspace = activeWorkspace(user);
   if (!workspace) return [];
@@ -732,7 +824,9 @@ function publicWallPost(post, user) {
     mood: post.mood || 'daily',
     anonymous: Boolean(post.anonymous),
     display_name: post.anonymous ? (post.alias || '匿名研究员') : (post.author_name || '课题组成员'),
+    can_edit: Boolean(user && (isPi(user) || post.author_id === user.id)),
     can_delete: Boolean(user && (isPi(user) || post.author_id === user.id)),
+    edited_at: post.edited_at || null,
     reactions,
     my_reactions,
     comments,
@@ -1207,7 +1301,21 @@ async function api(req, res, pathname, method, body, user) {
     data.protocol_catalog = protocolCatalog(user);
     data.protocol_access_requests = visibleProtocolRequests(user);
     data.logs = data.daily_logs;
-    return json(res, 200, { currentUser: publicSelf(user), workspace: publicWorkspace(workspace), data, settings: { ai: publicAIConfig() }, permissions: { isPI: roleIsPI(user) }, pending_protocol_approvals_count: pendingProtocolApprovalsCount(user) });
+    const wsId = workspace.id;
+    const rulesCount = (db.rules || []).filter(r => r.workspace_id === wsId).length;
+    const allKnow = (db.knowledge_posts || []).filter(k => k.workspace_id === wsId);
+    const knowledgeCount = canManageLab(user) ? allKnow.length : allKnow.filter(k => k.status === 'approved').length;
+    const pendingKnowledgeCount = canManageLab(user) ? allKnow.filter(k => k.status === 'pending').length : 0;
+    const meetingsCount = (db.meeting_slides || []).filter(m => m.workspace_id === wsId).length;
+    const ideasCount = (db.ideas || []).filter(i => i.workspace_id === wsId).length;
+    return json(res, 200, {
+      currentUser: publicSelf(user), workspace: publicWorkspace(workspace), data,
+      settings: { ai: publicAIConfig() },
+      permissions: { isPI: roleIsPI(user), canManageLab: canManageLab(user) },
+      pending_protocol_approvals_count: pendingProtocolApprovalsCount(user),
+      rules_count: rulesCount, knowledge_count: knowledgeCount, pending_knowledge_count: pendingKnowledgeCount,
+      meetings_count: meetingsCount, ideas_count: ideasCount
+    });
   }
   if (pathname === '/api/me/pet/action' && method === 'POST') {
     const preferences = Object.assign({}, DEFAULT_USER_PREFERENCES, user.preferences || {});
@@ -1227,6 +1335,16 @@ async function api(req, res, pathname, method, body, user) {
     if (body.pinnedViews !== undefined) {
       if (body.pinnedViews !== null && !sidebar.valid(body.pinnedViews)) return error(res, 400, '请检查侧栏选项', 'invalid_preference');
       preferences.pinnedViews = body.pinnedViews;
+    }
+    if (body.accent !== undefined) {
+      if (!ACCENT_THEMES.includes(body.accent)) return error(res, 400, '无效的配色主题', 'invalid_preference');
+      preferences.accent = body.accent;
+    }
+    if (body.hiddenViews !== undefined) {
+      if (!Array.isArray(body.hiddenViews) || body.hiddenViews.length > 20 || body.hiddenViews.some(v => typeof v !== 'string' || !v.trim())) {
+        return error(res, 400, '侧栏隐藏模块设置格式不正确', 'invalid_preference');
+      }
+      preferences.hiddenViews = Array.from(new Set(body.hiddenViews.map(v => safeText(v, 40)).filter(Boolean)));
     }
     if (body.accentColor !== undefined) {
       if (body.accentColor !== null && (typeof body.accentColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(body.accentColor))) return error(res, 400, '请选择有效的主题色', 'invalid_preference');
@@ -1491,6 +1609,22 @@ async function api(req, res, pathname, method, body, user) {
     await persist();
     return json(res, 201, { ok: true, post: publicWallPost(post, user), comment: { id: c.id, content: c.content, anonymous: c.anonymous, display_name: c.anonymous ? c.alias : c.author_name, created_at: c.created_at, can_delete: true } });
   }
+  if (parts[0] === 'api' && parts[1] === 'wall' && parts.length === 3 && (method === 'PATCH' || method === 'PUT')) {
+    const wsId = activeWorkspace(user).id;
+    const post = (db.wall_posts || []).find(p => p.id === parts[2] && p.workspace_id === wsId);
+    if (!post) return error(res, 404, '动态不存在', 'not_found');
+    if (!isPi(user) && post.author_id !== user.id) return error(res, 403, '只有作者或 PI 可以编辑动态', 'forbidden');
+    if (body.content !== undefined) {
+      const c = safeText(body.content, 2000);
+      if (!c) return error(res, 400, '吐槽内容不能为空', 'invalid_wall_post');
+      post.content = c;
+    }
+    if (body.mood !== undefined) post.mood = normalizeWallMood(body.mood);
+    if (post.anonymous && body.alias !== undefined) post.alias = safeText(body.alias, 30) || post.alias;
+    post.edited_at = now();
+    addAudit(user, 'update', 'wall_post', post.id, {}); await persist();
+    return json(res, 200, { ok: true, post: publicWallPost(post, user) });
+  }
   if (parts[0] === 'api' && parts[1] === 'wall' && parts.length === 3 && method === 'DELETE') {
     const wsId = activeWorkspace(user).id;
     const idx = (db.wall_posts || []).findIndex(p => p.id === parts[2] && p.workspace_id === wsId);
@@ -1510,6 +1644,390 @@ async function api(req, res, pathname, method, body, user) {
     if (!isPi(user) && post.comments[cIdx].author_id !== user.id) return error(res, 403, '没有删除权限', 'forbidden');
     post.comments.splice(cIdx, 1);
     await persist();
+    return json(res, 200, { ok: true });
+  }
+
+  // --- 1. 规章制度 (rules) ---
+  if (pathname === '/api/rules' && method === 'GET') {
+    const wsId = activeWorkspace(user).id;
+    const totalMembers = (db.users || []).filter(u => u.workspace_id === wsId && u.status !== 'disabled').length;
+    const list = (db.rules || []).filter(r => r.workspace_id === wsId).slice().sort((a, b) => {
+      if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
+      return String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at));
+    });
+    return json(res, 200, { rules: list.map(r => publicRule(r, user)), totalMembers, can_manage: canManageLab(user) });
+  }
+  if (pathname === '/api/rules' && method === 'POST') {
+    if (!canManageLab(user)) return error(res, 403, '只有 PI 或管理员可以发布规章制度', 'forbidden');
+    const title = safeText(body.title, 200), content = safeText(body.content, 40000);
+    if (!title || !content) return error(res, 400, '请填写制度标题和正文', 'invalid_rule');
+    const rule = {
+      id: id('rul'), workspace_id: activeWorkspace(user).id, title,
+      category: safeText(body.category, 60) || '通用制度', content,
+      pinned: bool(body.pinned), must_read: body.must_read !== false && body.must_read !== 'false',
+      version: safeText(body.version, 40) || 'v1.0', ack_user_ids: [user.id],
+      attachment_name: safeText(body.attachment_name, 200), attachment_url: safeText(body.attachment_url, 500),
+      created_by: user.id, author_name: user.name, created_at: now(), updated_at: now()
+    };
+    db.rules.unshift(rule); addAudit(user, 'create', 'rule', rule.id, {}); await persist();
+    return json(res, 201, { ok: true, rule: publicRule(rule, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'rules' && parts.length === 4 && parts[3] === 'ack' && method === 'POST') {
+    const rule = (db.rules || []).find(r => r.id === parts[2] && r.workspace_id === activeWorkspace(user).id);
+    if (!rule) return error(res, 404, '规章制度不存在', 'not_found');
+    if (!Array.isArray(rule.ack_user_ids)) rule.ack_user_ids = [];
+    if (!rule.ack_user_ids.includes(user.id)) rule.ack_user_ids.push(user.id);
+    await persist();
+    return json(res, 200, { ok: true, rule: publicRule(rule, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'rules' && parts.length === 3 && (method === 'PATCH' || method === 'PUT')) {
+    if (!canManageLab(user)) return error(res, 403, '只有 PI 或管理员可以修改规章制度', 'forbidden');
+    const rule = (db.rules || []).find(r => r.id === parts[2] && r.workspace_id === activeWorkspace(user).id);
+    if (!rule) return error(res, 404, '规章制度不存在', 'not_found');
+    if (body.title !== undefined) rule.title = safeText(body.title, 200) || rule.title;
+    if (body.category !== undefined) rule.category = safeText(body.category, 60) || rule.category;
+    if (body.content !== undefined) rule.content = safeText(body.content, 40000) || rule.content;
+    if (body.pinned !== undefined) rule.pinned = bool(body.pinned);
+    if (body.must_read !== undefined) rule.must_read = bool(body.must_read);
+    if (body.version !== undefined) rule.version = safeText(body.version, 40) || rule.version;
+    rule.updated_at = now();
+    addAudit(user, 'update', 'rule', rule.id, {}); await persist();
+    return json(res, 200, { ok: true, rule: publicRule(rule, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'rules' && parts.length === 3 && method === 'DELETE') {
+    if (!canManageLab(user)) return error(res, 403, '只有 PI 或管理员可以删除规章制度', 'forbidden');
+    const idx = (db.rules || []).findIndex(r => r.id === parts[2] && r.workspace_id === activeWorkspace(user).id);
+    if (idx < 0) return error(res, 404, '规章制度不存在', 'not_found');
+    const removed = db.rules.splice(idx, 1)[0]; addAudit(user, 'delete', 'rule', removed.id, {}); await persist();
+    return json(res, 200, { ok: true });
+  }
+
+  // --- 2. 公共知识库 (knowledge) ---
+  if (pathname === '/api/knowledge' && method === 'GET') {
+    const wsId = activeWorkspace(user).id;
+    const all = (db.knowledge_posts || []).filter(k => k.workspace_id === wsId);
+    const visible = canManageLab(user) ? all : all.filter(k => k.status === 'approved' || k.author_id === user.id);
+    const pendingCount = canManageLab(user) ? all.filter(k => k.status === 'pending').length : 0;
+    return json(res, 200, { posts: visible.map(k => publicKnowledge(k, user)), pendingCount, can_manage: canManageLab(user) });
+  }
+  if (pathname === '/api/knowledge' && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const title = safeText(body.title, 200), content = safeText(body.content, 50000);
+    if (!title || !content) return error(res, 400, '请填写文章标题与正文', 'invalid_knowledge');
+    const autoApproved = canManageLab(user);
+    const links = (Array.isArray(body.links) ? body.links : []).slice(0, 10)
+      .map(l => ({ label: safeText(l && l.label, 80) || safeText(l && l.url, 80), url: safeText(l && l.url, 500) }))
+      .filter(l => /^https?:\/\//i.test(l.url));
+    const post = {
+      id: id('knw'), workspace_id: wsId, title, category: safeText(body.category, 60) || 'AI 与工具',
+      tags: (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10),
+      summary: safeText(body.summary, 600) || content.slice(0, 160), content, links,
+      status: autoApproved ? 'approved' : 'pending',
+      author_id: user.id, author_name: user.name,
+      review_note: '', reviewed_by: autoApproved ? user.id : '', reviewed_at: autoApproved ? now() : null,
+      liked_user_ids: [], comments: [], created_at: now(), updated_at: now()
+    };
+    db.knowledge_posts.unshift(post);
+    if (!autoApproved) {
+      const reviewers = db.users.filter(u => u.workspace_id === wsId && u.status !== 'disabled' && u.id !== user.id && canManageLab(u));
+      const subject = '[知识库待审核] ' + user.name + ' 投稿：' + title.slice(0, 40);
+      const msg = user.name + ' 向公共知识库提交了新文章「' + title + '」，请审核后发布。';
+      for (const rv of reviewers) {
+        const mItem = addMailItem(rv, { type: 'knowledge_review', title: subject, body: msg, from: user.name, knowledge_id: post.id });
+        const mt = userMailTargets(rv);
+        if (mt.length) {
+          const r = await sendMail(mt, subject, msg + '\n\n请登录 https://work.pfjilab.org 审核。', '<p>' + esc(msg) + '</p><p><a href="https://work.pfjilab.org/#/knowledge">前往审核</a></p>');
+          mItem.delivery_status = r.status;
+        }
+      }
+    }
+    addAudit(user, 'create', 'knowledge_post', post.id, { status: post.status }); await persist();
+    return json(res, 201, { ok: true, post: publicKnowledge(post, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'knowledge' && parts.length === 4 && (parts[3] === 'approve' || parts[3] === 'reject') && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    if (!canManageLab(user)) return error(res, 403, '只有 PI 或管理员可以审核知识库投稿', 'forbidden');
+    const post = (db.knowledge_posts || []).find(k => k.id === parts[2] && k.workspace_id === wsId);
+    if (!post) return error(res, 404, '文章不存在', 'not_found');
+    const approve = parts[3] === 'approve';
+    post.status = approve ? 'approved' : 'rejected';
+    post.review_note = safeText(body.review_note, 600);
+    post.reviewed_by = user.id; post.reviewed_at = now(); post.updated_at = now();
+    const author = db.users.find(u => u.id === post.author_id);
+    if (author && author.id !== user.id) {
+      const subject = (approve ? '[知识库已发布] ' : '[知识库退回修改] ') + post.title.slice(0, 40);
+      const msg = user.name + (approve ? ' 已审核通过你的知识库文章「' : ' 退回了你的知识库文章「') + post.title + '」' + (post.review_note ? ('，审核意见：' + post.review_note) : '');
+      const mItem = addMailItem(author, { type: 'knowledge_review', title: subject, body: msg, from: user.name, knowledge_id: post.id });
+      const mt = userMailTargets(author);
+      if (mt.length) {
+        const r = await sendMail(mt, subject, msg + '\n\n请登录 https://work.pfjilab.org 查看。', '<p>' + esc(msg) + '</p><p><a href="https://work.pfjilab.org/#/knowledge">查看知识库</a></p>');
+        mItem.delivery_status = r.status;
+      }
+    }
+    addAudit(user, approve ? 'approve' : 'reject', 'knowledge_post', post.id, {}); await persist();
+    return json(res, 200, { ok: true, post: publicKnowledge(post, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'knowledge' && parts.length === 4 && parts[3] === 'like' && method === 'POST') {
+    const post = (db.knowledge_posts || []).find(k => k.id === parts[2] && k.workspace_id === activeWorkspace(user).id);
+    if (!post) return error(res, 404, '文章不存在', 'not_found');
+    if (post.status !== 'approved' && !canManageLab(user) && post.author_id !== user.id) return error(res, 403, '无权限', 'forbidden');
+    if (!Array.isArray(post.liked_user_ids)) post.liked_user_ids = [];
+    const idx = post.liked_user_ids.indexOf(user.id);
+    if (idx >= 0) post.liked_user_ids.splice(idx, 1); else post.liked_user_ids.push(user.id);
+    await persist();
+    return json(res, 200, { ok: true, post: publicKnowledge(post, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'knowledge' && parts.length === 4 && parts[3] === 'comment' && method === 'POST') {
+    const post = (db.knowledge_posts || []).find(k => k.id === parts[2] && k.workspace_id === activeWorkspace(user).id);
+    if (!post) return error(res, 404, '文章不存在', 'not_found');
+    if (post.status !== 'approved') return error(res, 400, '仅已发布文章支持评论', 'invalid_status');
+    const content = safeText(body.content, 1000);
+    if (!content) return error(res, 400, '请填写评论内容', 'invalid_comment');
+    if (!Array.isArray(post.comments)) post.comments = [];
+    const c = { id: id('kcm'), user_id: user.id, author_name: user.name, content, created_at: now() };
+    post.comments.push(c);
+    if (post.author_id !== user.id) {
+      const author = db.users.find(u => u.id === post.author_id);
+      if (author) addMailItem(author, { type: 'knowledge_review', title: '[知识库评论] ' + user.name + ' 评论了「' + post.title.slice(0, 30) + '」', body: content, from: user.name, knowledge_id: post.id });
+    }
+    await persist();
+    return json(res, 201, { ok: true, post: publicKnowledge(post, user), comment: Object.assign({}, c, { can_delete: true }) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'knowledge' && parts.length === 3 && (method === 'PATCH' || method === 'PUT')) {
+    const wsId = activeWorkspace(user).id;
+    const post = (db.knowledge_posts || []).find(k => k.id === parts[2] && k.workspace_id === wsId);
+    if (!post) return error(res, 404, '文章不存在', 'not_found');
+    if (!canManageLab(user) && post.author_id !== user.id) return error(res, 403, '没有修改权限', 'forbidden');
+    if (body.title !== undefined) post.title = safeText(body.title, 200) || post.title;
+    if (body.category !== undefined) post.category = safeText(body.category, 60) || post.category;
+    if (body.tags !== undefined) post.tags = (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10);
+    if (body.summary !== undefined) post.summary = safeText(body.summary, 600);
+    if (body.content !== undefined) post.content = safeText(body.content, 50000) || post.content;
+    if (body.links !== undefined) post.links = (Array.isArray(body.links) ? body.links : []).slice(0, 10).map(l => ({ label: safeText(l && l.label, 80) || safeText(l && l.url, 80), url: safeText(l && l.url, 500) })).filter(l => /^https?:\/\//i.test(l.url));
+    if (!canManageLab(user) && post.status === 'rejected') {
+      post.status = 'pending'; post.review_note = '';
+      const reviewers = db.users.filter(u => u.workspace_id === wsId && u.status !== 'disabled' && u.id !== user.id && canManageLab(u));
+      for (const rv of reviewers) addMailItem(rv, { type: 'knowledge_review', title: '[知识库重新投稿] ' + user.name + ' 修改并提交了「' + post.title.slice(0, 30) + '」', body: post.summary, from: user.name, knowledge_id: post.id });
+    }
+    post.updated_at = now();
+    addAudit(user, 'update', 'knowledge_post', post.id, {}); await persist();
+    return json(res, 200, { ok: true, post: publicKnowledge(post, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'knowledge' && parts.length === 3 && method === 'DELETE') {
+    const idx = (db.knowledge_posts || []).findIndex(k => k.id === parts[2] && k.workspace_id === activeWorkspace(user).id);
+    if (idx < 0) return error(res, 404, '文章不存在', 'not_found');
+    if (!canManageLab(user) && db.knowledge_posts[idx].author_id !== user.id) return error(res, 403, '没有删除权限', 'forbidden');
+    const removed = db.knowledge_posts.splice(idx, 1)[0]; addAudit(user, 'delete', 'knowledge_post', removed.id, {}); await persist();
+    return json(res, 200, { ok: true });
+  }
+
+  // --- 3. 组会 PPT 保存 (meetings) ---
+  if (pathname === '/api/meetings/upload' && method === 'POST') {
+    const filename = attachmentFilename(req);
+    const ext = path.extname(filename).toLowerCase();
+    if (!filename || !SLIDE_TYPES[ext]) return error(res, 400, '仅支持 PDF / PPT / PPTX / KEY / ODP / ZIP 格式', 'unsupported_file_type');
+    if (Number(req.headers['content-length'] || 0) > MAX_SLIDE_BYTES) return error(res, 413, '文件不能超过 95 MB', 'payload_too_large');
+    await fsp.mkdir(SLIDES_DIR, { recursive: true });
+    const storedName = crypto.randomUUID() + ext;
+    const filePath = path.join(SLIDES_DIR, storedName);
+    const size = await streamSlideUpload(req, filePath, MAX_SLIDE_BYTES);
+    if (!size) { await fsp.unlink(filePath).catch(() => {}); return error(res, 400, '上传文件为空', 'empty_file'); }
+    return json(res, 201, { ok: true, file: { stored_name: storedName, file_name: filename, file_size: size, mime_type: SLIDE_TYPES[ext] } });
+  }
+  if (pathname === '/api/meetings' && method === 'GET') {
+    const wsId = activeWorkspace(user).id;
+    const list = (db.meeting_slides || []).filter(m => m.workspace_id === wsId).slice().sort((a, b) => {
+      const dCmp = String(b.meeting_date || '').localeCompare(String(a.meeting_date || ''));
+      return dCmp !== 0 ? dCmp : String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+    return json(res, 200, { meetings: list.map(m => publicMeeting(m, user)) });
+  }
+  if (pathname === '/api/meetings' && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    const title = safeText(body.title, 200);
+    const storedName = path.basename(safeText(body.stored_name, 160));
+    if (!title || !storedName) return error(res, 400, '请填写报告标题并上传 PPT 文件', 'invalid_meeting');
+    const filePath = path.join(SLIDES_DIR, storedName);
+    let stat;
+    try { stat = await fsp.stat(filePath); } catch (_) { return error(res, 400, '上传文件不存在或已过期', 'file_missing'); }
+    const presenterId = safeText(body.presenter_id, 100) || user.id;
+    const presenter = db.users.find(u => u.id === presenterId && u.workspace_id === wsId);
+    const ext = path.extname(storedName).toLowerCase();
+    const meeting = {
+      id: id('mtg'), workspace_id: wsId, title,
+      meeting_date: safeText(body.meeting_date, 10) || now().slice(0, 10),
+      session_type: safeText(body.session_type, 40) || '常规组会',
+      presenter_id: presenter ? presenter.id : presenterId,
+      presenter_name: safeText(body.presenter_name, 80) || (presenter ? presenter.name : user.name),
+      tags: (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10),
+      summary: safeText(body.summary, 4000),
+      file_name: safeText(body.file_name, 180) || storedName,
+      stored_name: storedName,
+      file_size: Number(stat.size || body.file_size || 0),
+      mime_type: SLIDE_TYPES[ext] || safeText(body.mime_type, 120) || 'application/octet-stream',
+      uploaded_by: user.id, uploader_name: user.name,
+      download_count: 0, created_at: now(), updated_at: now()
+    };
+    db.meeting_slides.unshift(meeting);
+    addAudit(user, 'create', 'meeting_slide', meeting.id, { file_size: meeting.file_size }); await persist();
+    return json(res, 201, { ok: true, meeting: publicMeeting(meeting, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 4 && parts[3] === 'file' && method === 'GET') {
+    const meeting = (db.meeting_slides || []).find(m => m.id === parts[2] && m.workspace_id === activeWorkspace(user).id);
+    if (!meeting) return error(res, 404, '组会资料不存在', 'not_found');
+    const file = path.join(SLIDES_DIR, path.basename(meeting.stored_name || ''));
+    try {
+      const stat = await fsp.stat(file);
+      const inline = new URL(req.url, 'http://localhost').searchParams.get('inline') === '1' && path.extname(file).toLowerCase() === '.pdf';
+      if (!inline) { meeting.download_count = (meeting.download_count || 0) + 1; await persist(); }
+      const disp = (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(meeting.file_name || meeting.stored_name).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      res.writeHead(200, {
+        'Content-Type': meeting.mime_type || 'application/octet-stream',
+        'Content-Length': stat.size,
+        'Content-Disposition': disp,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      fs.createReadStream(file).pipe(res);
+      return;
+    } catch (_) { return error(res, 404, '文件不存在', 'not_found'); }
+  }
+  if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 3 && (method === 'PATCH' || method === 'PUT')) {
+    const wsId = activeWorkspace(user).id;
+    const meeting = (db.meeting_slides || []).find(m => m.id === parts[2] && m.workspace_id === wsId);
+    if (!meeting) return error(res, 404, '组会资料不存在', 'not_found');
+    if (!canManageLab(user) && meeting.uploaded_by !== user.id) return error(res, 403, '没有修改权限', 'forbidden');
+    if (body.title !== undefined) meeting.title = safeText(body.title, 200) || meeting.title;
+    if (body.meeting_date !== undefined) meeting.meeting_date = safeText(body.meeting_date, 10) || meeting.meeting_date;
+    if (body.session_type !== undefined) meeting.session_type = safeText(body.session_type, 40) || meeting.session_type;
+    if (body.summary !== undefined) meeting.summary = safeText(body.summary, 4000);
+    if (body.tags !== undefined) meeting.tags = (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10);
+    if (body.presenter_id !== undefined) {
+      const p = db.users.find(u => u.id === body.presenter_id && u.workspace_id === wsId);
+      if (p) { meeting.presenter_id = p.id; meeting.presenter_name = p.name; }
+    }
+    meeting.updated_at = now(); addAudit(user, 'update', 'meeting_slide', meeting.id, {}); await persist();
+    return json(res, 200, { ok: true, meeting: publicMeeting(meeting, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'meetings' && parts.length === 3 && method === 'DELETE') {
+    const idx = (db.meeting_slides || []).findIndex(m => m.id === parts[2] && m.workspace_id === activeWorkspace(user).id);
+    if (idx < 0) return error(res, 404, '组会资料不存在', 'not_found');
+    if (!canManageLab(user) && db.meeting_slides[idx].uploaded_by !== user.id) return error(res, 403, '没有删除权限', 'forbidden');
+    const removed = db.meeting_slides.splice(idx, 1)[0]; addAudit(user, 'delete', 'meeting_slide', removed.id, {}); await persist();
+    await fsp.unlink(path.join(SLIDES_DIR, path.basename(removed.stored_name || ''))).catch(() => {});
+    return json(res, 200, { ok: true });
+  }
+
+  // --- 4. 灵感墙 (ideas) ---
+  // --- EndNote Batch Import (POST /api/papers/batch) ---
+  if (pathname === '/api/papers/batch' && method === 'POST') {
+    const wsId = activeWorkspace(user).id;
+    if (!Array.isArray(body.items)) return error(res, 400, '请提供文献条目数组 items', 'invalid_batch');
+    if (body.items.length > 500) return error(res, 400, '单次最多导入 500 篇文献', 'batch_too_large');
+    const existing = (db.papers || []).filter(p => p.workspace_id === wsId);
+    const seenDois = new Set(existing.map(p => safeText(p.doi, 160).toLowerCase()).filter(Boolean));
+    const seenTitles = new Set(existing.map(p => safeText(p.title, 300).toLowerCase()).filter(Boolean));
+    const created = [];
+    let skippedCount = 0;
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== 'object') { skippedCount++; continue; }
+      const title = safeText(raw.title, 300);
+      if (!title) { skippedCount++; continue; }
+      const doi = safeText(raw.doi, 160);
+      const doiKey = doi.toLowerCase();
+      const titleKey = title.toLowerCase();
+      if ((doiKey && seenDois.has(doiKey)) || seenTitles.has(titleKey)) { skippedCount++; continue; }
+      if (doiKey) seenDois.add(doiKey);
+      seenTitles.add(titleKey);
+      const paper = {
+        id: id('pap'), workspace_id: wsId, title,
+        authors: safeText(raw.authors, 400),
+        venue: safeText(raw.venue, 200),
+        year: safeText(raw.year, 20),
+        doi,
+        abstract: safeText(raw.abstract, 4000),
+        tags: (Array.isArray(raw.tags) ? raw.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10),
+        url: safeText(raw.url, 500),
+        read_state: ['unread', 'reading', 'done'].includes(raw.status) ? raw.status : (['unread', 'reading', 'done'].includes(raw.read_state) ? raw.read_state : 'unread'),
+        created_by: user.id, owner_id: user.id, created_at: now(), updated_at: now()
+      };
+      db.papers.unshift(paper);
+      created.push(publicRow('papers', paper, user));
+    }
+    addAudit(user, 'batch_import', 'papers', '', { importedCount: created.length, skippedCount });
+    await persist();
+    return json(res, 201, { ok: true, importedCount: created.length, skippedCount, items: created });
+  }
+
+  if (pathname === '/api/ideas' && method === 'GET') {
+    const wsId = activeWorkspace(user).id;
+    const list = (db.ideas || []).filter(i => i.workspace_id === wsId);
+    return json(res, 200, { ideas: list.map(i => publicIdea(i, user)) });
+  }
+  if (pathname === '/api/ideas' && method === 'POST') {
+    const title = safeText(body.title, 200), content = safeText(body.content, 10000);
+    if (!title || !content) return error(res, 400, '请填写灵感标题与内容', 'invalid_idea');
+    const status = ['seed', 'discussing', 'testing', 'launched'].includes(body.status) ? body.status : 'seed';
+    const idea = {
+      id: id('ida'), workspace_id: activeWorkspace(user).id, title, content,
+      domain: safeText(body.domain, 60) || '空间多组学',
+      tags: (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10),
+      status, author_id: user.id, author_name: user.name,
+      upvoted_user_ids: [], comments: [], created_at: now(), updated_at: now()
+    };
+    db.ideas.unshift(idea); addAudit(user, 'create', 'idea', idea.id, {}); await persist();
+    return json(res, 201, { ok: true, idea: publicIdea(idea, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'ideas' && parts.length === 4 && parts[3] === 'upvote' && method === 'POST') {
+    const idea = (db.ideas || []).find(i => i.id === parts[2] && i.workspace_id === activeWorkspace(user).id);
+    if (!idea) return error(res, 404, '灵感不存在', 'not_found');
+    if (!Array.isArray(idea.upvoted_user_ids)) idea.upvoted_user_ids = [];
+    const idx = idea.upvoted_user_ids.indexOf(user.id);
+    if (idx >= 0) idea.upvoted_user_ids.splice(idx, 1); else idea.upvoted_user_ids.push(user.id);
+    await persist();
+    return json(res, 200, { ok: true, idea: publicIdea(idea, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'ideas' && parts.length === 4 && parts[3] === 'comment' && method === 'POST') {
+    const idea = (db.ideas || []).find(i => i.id === parts[2] && i.workspace_id === activeWorkspace(user).id);
+    if (!idea) return error(res, 404, '灵感不存在', 'not_found');
+    const content = safeText(body.content, 2000);
+    if (!content) return error(res, 400, '请填写讨论内容', 'invalid_comment');
+    if (!Array.isArray(idea.comments)) idea.comments = [];
+    const c = { id: id('icm'), user_id: user.id, author_name: user.name, content, created_at: now() };
+    idea.comments.push(c); idea.updated_at = now();
+    if (idea.author_id !== user.id) {
+      const author = db.users.find(u => u.id === idea.author_id);
+      if (author) addMailItem(author, { type: 'idea_comment', title: '[灵感讨论] ' + user.name + ' 回复了「' + idea.title.slice(0, 30) + '」', body: content, from: user.name, idea_id: idea.id });
+    }
+    await persist();
+    return json(res, 201, { ok: true, idea: publicIdea(idea, user), comment: Object.assign({}, c, { can_delete: true }) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'ideas' && parts.length === 5 && parts[3] === 'comments' && method === 'DELETE') {
+    const idea = (db.ideas || []).find(i => i.id === parts[2] && i.workspace_id === activeWorkspace(user).id);
+    if (!idea) return error(res, 404, '灵感不存在', 'not_found');
+    const cIdx = (idea.comments || []).findIndex(c => c.id === parts[4]);
+    if (cIdx < 0) return error(res, 404, '评论不存在', 'not_found');
+    if (!canManageLab(user) && idea.comments[cIdx].user_id !== user.id) return error(res, 403, '没有删除权限', 'forbidden');
+    idea.comments.splice(cIdx, 1); await persist();
+    return json(res, 200, { ok: true });
+  }
+  if (parts[0] === 'api' && parts[1] === 'ideas' && parts.length === 3 && (method === 'PATCH' || method === 'PUT')) {
+    const idea = (db.ideas || []).find(i => i.id === parts[2] && i.workspace_id === activeWorkspace(user).id);
+    if (!idea) return error(res, 404, '灵感不存在', 'not_found');
+    if (!canManageLab(user) && idea.author_id !== user.id) return error(res, 403, '没有修改权限', 'forbidden');
+    if (body.title !== undefined) idea.title = safeText(body.title, 200) || idea.title;
+    if (body.content !== undefined) idea.content = safeText(body.content, 10000) || idea.content;
+    if (body.domain !== undefined) idea.domain = safeText(body.domain, 60) || idea.domain;
+    if (body.tags !== undefined) idea.tags = (Array.isArray(body.tags) ? body.tags : []).map(t => safeText(t, 40)).filter(Boolean).slice(0, 10);
+    if (body.status !== undefined && ['seed', 'discussing', 'testing', 'launched'].includes(body.status)) idea.status = body.status;
+    idea.updated_at = now(); addAudit(user, 'update', 'idea', idea.id, {}); await persist();
+    return json(res, 200, { ok: true, idea: publicIdea(idea, user) });
+  }
+  if (parts[0] === 'api' && parts[1] === 'ideas' && parts.length === 3 && method === 'DELETE') {
+    const idx = (db.ideas || []).findIndex(i => i.id === parts[2] && i.workspace_id === activeWorkspace(user).id);
+    if (idx < 0) return error(res, 404, '灵感不存在', 'not_found');
+    if (!canManageLab(user) && db.ideas[idx].author_id !== user.id) return error(res, 403, '没有删除权限', 'forbidden');
+    const removed = db.ideas.splice(idx, 1)[0]; addAudit(user, 'delete', 'idea', removed.id, {}); await persist();
     return json(res, 200, { ok: true });
   }
 
@@ -1738,7 +2256,7 @@ async function main() {
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       if (url.pathname.startsWith('/api/')) {
-        const binaryUpload = req.method === 'POST' && /^\/api\/(?:experiments|papers|protocols|resources)\/[^/]+\/attachments$/.test(url.pathname) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
+        const binaryUpload = req.method === 'POST' && (url.pathname === '/api/meetings/upload' || /^\/api\/(?:experiments|papers|protocols|resources)\/[^/]+\/attachments$/.test(url.pathname)) && /^application\/octet-stream(?:;|$)/i.test(String(req.headers['content-type'] || ''));
         const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method) && !binaryUpload ? await parseBody(req) : {};
         return await api(req, res, url.pathname, req.method, body, userFromRequest(req));
       }
